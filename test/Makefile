@@ -166,5 +166,53 @@ relro_pie_tests_on_valgrind:
 	@echo ------------ check 32-bit Full RELRO on valgrind ------------
 	$(MAKE) run_tests "EXTRA_CFLAGS=-m32 -Wl,-z,relro,-z,now" KICK_CMD=valgrind
 
+# ---------------------------------------------------------------------------
+# Scalability benchmark for plthook_mem_prot_cache_begin()/end() (ELF only).
+#
+#   make scalability                       # sweep SCAL_LIBS, CSV on stdout
+#   make scalability SCAL_MAPS=20000       # emulate a process with many maps
+#   make scalability_profile               # strace syscall counts + gprofng
+# ---------------------------------------------------------------------------
+SCAL_CFLAGS ?= -O2 -g
+SCAL_LIBS ?= 0 25 50 100 200 400 800
+SCAL_MAPS ?= 0
+SCAL_REPS ?= 7
+SCAL_PROFILE_LIBS ?= 400
+SCAL_PROFILE_REPS ?= 20
+
+testscalability$(EXEEXT): testscalability.c ../$(PLTHOOK_C) ../plthook.h
+	$(CC) $(CFLAGS) $(SCAL_CFLAGS) -I.. -o testscalability$(EXEEXT) testscalability.c ../$(PLTHOOK_C) $(LIBS) $(LDFLAGS)
+
+scalability: libtest.$(SOEXT) testscalability$(EXEEXT)
+	@./testscalability$(EXEEXT) --header-only
+	@for n in $(SCAL_LIBS); do \
+	  $(KICK_CMD) ./testscalability$(EXEEXT) -n $$n -k $(SCAL_MAPS) -r $(SCAL_REPS) -l ./libtest.$(SOEXT) || exit 1; \
+	done
+
+# Most of the uncached cost is kernel time spent generating /proc/self/maps,
+# which user-space samplers (gprof/gprofng) cannot see. So the profile reports:
+#   1. how many times /proc/self/maps is opened (strace, exact),
+#   2. user vs system CPU time (/usr/bin/time),
+#   3. optionally (SCAL_GPROFNG=1) gprofng user-space hot functions.
+# Expected /proc/self/maps opens for O objects and R reps:
+#   uncached: (R + 2) * O + 1      cached: O + R + 2
+# (O opens come from the openability filter, +1 pass is warm-up, +1 from
+# counting maps lines.)
+SCAL_PROFILE_ARGS = --no-verify -n $(SCAL_PROFILE_LIBS) -k $(SCAL_MAPS) -r $(SCAL_PROFILE_REPS) -l ./libtest.$(SOEXT)
+
+scalability_profile: libtest.$(SOEXT) testscalability$(EXEEXT)
+	@for m in uncached cached; do \
+	  echo "================ $$m ================"; \
+	  strace -f -e trace=openat -o scal_$$m.strace ./testscalability$(EXEEXT) --only $$m $(SCAL_PROFILE_ARGS) || exit 1; \
+	  echo "/proc/self/maps opens: `grep -c '/proc/self/maps' scal_$$m.strace`"; \
+	  /usr/bin/time -f "time: wall %es  user %Us  sys %Ss" ./testscalability$(EXEEXT) --only $$m $(SCAL_PROFILE_ARGS) >/dev/null || exit 1; \
+	  if [ -n "$(SCAL_GPROFNG)" ]; then \
+	    rm -rf scal_$$m.er; \
+	    gprofng collect app -o scal_$$m.er ./testscalability$(EXEEXT) --only $$m $(SCAL_PROFILE_ARGS) >/dev/null 2>&1 || exit 1; \
+	    gprofng display text -limit 15 -functions scal_$$m.er 2>/dev/null | head -30; \
+	  fi; \
+	done
+
 clean:
-	$(RM) libtest.$(SOEXT) testprog$(EXEEXT)
+	$(RM) libtest.$(SOEXT) testprog$(EXEEXT) testscalability$(EXEEXT)
+	$(RM) -r scal_uncached.er scal_cached.er scal_uncached.strace scal_cached.strace
