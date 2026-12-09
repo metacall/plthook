@@ -8,11 +8,10 @@ jobs:
     strategy:
       matrix:
         include:
-        - os: macos-14
+        # macos-14 runners have been retired by GitHub.
+        - os: macos-15
           url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos-arm64.dmg
         # TODO:
-        # - os: macos-15
-        #   url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos-arm64.dmg
         # - os: macos-15-intel
         #   url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos.dmg
     runs-on: ${{ matrix.os }}
