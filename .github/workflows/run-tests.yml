@@ -199,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-15-intel]
+        os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
         optimization: ["", "-O3"]
         sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
     runs-on: ${{ matrix.os }}
@@ -230,6 +230,10 @@ jobs:
     - name: Tests
       run: |
         make run_tests
+    - name: Tests arm64e
+      if: ${{ !endsWith(matrix.os, '-intel') }} # arm64e only exists on Apple Silicon
+      run: |
+        make arm64e_tests
 
   tests_on_windows:
     name: Tests on Windows (x86 and x64)
