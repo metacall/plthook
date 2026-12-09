@@ -17,3 +17,7 @@
 # test/Makefile scalability_profile outputs
 /test/scal_*.er/
 /test/scal_*.strace
+
+# test/Makefile scalability_check reports
+/test/scalability*.csv
+/test/scalability*.md

@@ -171,6 +171,7 @@ relro_pie_tests_on_valgrind:
 #
 #   make scalability                       # sweep SCAL_LIBS, CSV on stdout
 #   make scalability SCAL_MAPS=20000       # emulate a process with many maps
+#   make scalability_check                 # CI: assert cached < uncached
 #   make scalability_profile               # strace syscall counts + gprofng
 # ---------------------------------------------------------------------------
 SCAL_CFLAGS ?= -O2 -g
@@ -188,6 +189,27 @@ scalability: libtest.$(SOEXT) testscalability$(EXEEXT)
 	@for n in $(SCAL_LIBS); do \
 	  $(KICK_CMD) ./testscalability$(EXEEXT) -n $$n -k $(SCAL_MAPS) -r $(SCAL_REPS) -l ./libtest.$(SOEXT) || exit 1; \
 	done
+
+# CI check: for every experiment, the cached median must be strictly lower
+# than the uncached median. Sizes start at 25 libraries because at n=0 the
+# timings are sub-millisecond and too noisy for shared CI runners.
+# All sizes run even if one fails, so the report is complete; results are
+# written to $(SCAL_CHECK_OUT).csv and a markdown table $(SCAL_CHECK_OUT).md.
+SCAL_CHECK_LIBS ?= 25 50 100 200
+SCAL_CHECK_REPS ?= 5
+SCAL_CHECK_OUT ?= scalability
+
+scalability_check: libtest.$(SOEXT) testscalability$(EXEEXT)
+	@rc=0; \
+	./testscalability$(EXEEXT) --header-only > $(SCAL_CHECK_OUT).csv; \
+	for n in $(SCAL_CHECK_LIBS); do \
+	  $(LIBPATH_ENV) $(KICK_CMD) ./testscalability$(EXEEXT) --assert -n $$n -k $(SCAL_MAPS) -r $(SCAL_CHECK_REPS) -l ./libtest.$(SOEXT) >> $(SCAL_CHECK_OUT).csv || rc=1; \
+	done; \
+	cat $(SCAL_CHECK_OUT).csv; \
+	awk -F, -v cc="$(CC)" -v cflags="$(OPT_CFLAGS)" -v arch="`uname -m`" \
+	  -f scalability_md.awk $(SCAL_CHECK_OUT).csv > $(SCAL_CHECK_OUT).md; \
+	echo "markdown report: $(SCAL_CHECK_OUT).md"; \
+	exit $$rc
 
 # Most of the uncached cost is kernel time spent generating /proc/self/maps,
 # which user-space samplers (gprof/gprofng) cannot see. So the profile reports:
@@ -215,4 +237,5 @@ scalability_profile: libtest.$(SOEXT) testscalability$(EXEEXT)
 
 clean:
 	$(RM) libtest.$(SOEXT) testprog$(EXEEXT) testscalability$(EXEEXT)
+	$(RM) scalability*.csv scalability*.md
 	$(RM) -r scal_uncached.er scal_cached.er scal_uncached.strace scal_cached.strace

@@ -72,6 +72,30 @@ jobs:
     - name: x86_64
       run: |
         make relro_pie_tests
+    - name: x86_64 scalability (cached < uncached)
+      env:
+        # One report per CI job and matrix combination, e.g.
+        # scalability-tests_on_ubuntu-gcc-O3-asan-ubsan.{md,csv}
+        SCAL_CHECK_OUT: scalability-${{ github.job }}-${{ matrix.compiler }}-${{ matrix.optimization == '' && 'default' || 'O3' }}-${{ matrix.sanitize == '' && 'nosan' || 'asan-ubsan' }}
+      run: |
+        echo "SCAL_CHECK_OUT=$SCAL_CHECK_OUT" >> "$GITHUB_ENV"
+        make clean
+        make scalability_check SCAL_CHECK_OUT="$SCAL_CHECK_OUT"
+    - name: Publish scalability report to job summary
+      if: ${{ always() && env.SCAL_CHECK_OUT != '' }}
+      run: |
+        if [ -f "$SCAL_CHECK_OUT.md" ]; then
+          cat "$SCAL_CHECK_OUT.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+    - name: Upload scalability report
+      if: ${{ always() && env.SCAL_CHECK_OUT != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ env.SCAL_CHECK_OUT }}
+        path: |
+          test/${{ env.SCAL_CHECK_OUT }}.md
+          test/${{ env.SCAL_CHECK_OUT }}.csv
+        if-no-files-found: ignore
     - name: i686
       run: |
         make relro_pie_m32_tests

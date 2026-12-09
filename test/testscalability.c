@@ -25,10 +25,12 @@
  *
  * Usage:
  *   testscalability [-n LIBS] [-k EXTRA_MAPS] [-r REPS] [-l LIBPATH]
- *                   [--only cached|uncached] [--no-verify] [--header]
- *                   [--header-only]
+ *                   [--only cached|uncached] [--no-verify] [--assert]
+ *                   [--header] [--header-only]
  *
  * --only runs just one mode (handy under strace / gprofng to attribute cost).
+ * --assert exits with status 1 unless the cached median is strictly lower
+ *          than the uncached median (used by `make scalability_check` in CI).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -310,7 +312,7 @@ static double run_pass(const object_list_t *list, int cached)
 int main(int argc, char **argv)
 {
     int nlibs = 0, extra = 0, reps = 7, mode = MODE_BOTH;
-    int do_verify = 1, header = 0;
+    int do_verify = 1, header = 0, do_assert = 0, status = 0;
     const char *libpath = "./libtest.so";
     object_list_t list = {NULL, 0, 0};
     size_t skipped, maps_lines;
@@ -339,6 +341,8 @@ int main(int argc, char **argv)
             }
         } else if (strcmp(a, "--no-verify") == 0) {
             do_verify = 0;
+        } else if (strcmp(a, "--assert") == 0) {
+            do_assert = 1;
         } else if (strcmp(a, "--header") == 0) {
             header = 1;
         } else if (strcmp(a, "--header-only") == 0) {
@@ -347,10 +351,13 @@ int main(int argc, char **argv)
         } else {
             fprintf(stderr,
                     "Usage: %s [-n LIBS] [-k EXTRA_MAPS] [-r REPS] [-l LIBPATH]\n"
-                    "          [--only cached|uncached] [--no-verify] [--header] [--header-only]\n",
+                    "          [--only cached|uncached] [--no-verify] [--assert] [--header] [--header-only]\n",
                     argv[0]);
             return 2;
         }
+    }
+    if (do_assert && mode != MODE_BOTH) {
+        die("%s", "--assert needs both modes; it cannot be combined with --only");
     }
     if (reps < 1) {
         reps = 1;
@@ -404,6 +411,18 @@ int main(int argc, char **argv)
            list.len ? u_med * 1e3 / (double)list.len : 0.0,
            list.len ? c_med * 1e3 / (double)list.len : 0.0,
            (c_med > 0 && u_med > 0) ? u_med / c_med : 0.0);
+    fflush(stdout);
+
+    if (do_assert) {
+        if (c_med < u_med) {
+            fprintf(stderr, "assert: PASS n=%d k=%d: cached median %.3f ms < uncached median %.3f ms\n",
+                    nlibs, extra, c_med, u_med);
+        } else {
+            fprintf(stderr, "assert: FAIL n=%d k=%d: cached median %.3f ms >= uncached median %.3f ms\n",
+                    nlibs, extra, c_med, u_med);
+            status = 1;
+        }
+    }
 
     free(tu);
     free(tc);
@@ -411,5 +430,5 @@ int main(int argc, char **argv)
         free(list.objs[i].name);
     }
     free(list.objs);
-    return 0;
+    return status;
 }
