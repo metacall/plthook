@@ -78,7 +78,16 @@ jobs:
     - name: x86_64 on valgrind
       if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
       run: |
-        make relro_pie_tests_on_valgrind
+        make relro_pie_tests_on_valgrind_64
+    - name: i686 on valgrind
+      # Skipped for clang: Ubuntu's valgrind (amd64v3 build) ships a 32-bit
+      # memset replacement containing AVX2 instructions that its own x86 VEX
+      # frontend cannot decode, so any 32-bit program that calls memset dies
+      # with SIGILL. gcc inlines the memset in plthook_open_real(); clang
+      # emits a call, which valgrind intercepts.
+      if: ${{ matrix.sanitize == '' && matrix.compiler != 'clang' }}
+      run: |
+        make relro_pie_tests_on_valgrind_m32
     - name: uclibc x86_64
       if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
       run: |
@@ -310,6 +319,10 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The default ('tools platform-tools') fails: the legacy 'tools'
+          # package no longer exists in the SDK repository.
+          packages: 'platform-tools'
 
       - name: Install Android NDK
         env:
