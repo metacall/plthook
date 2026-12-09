@@ -1,27 +1,31 @@
 /*
  * testscalability.c -- scalability benchmark for plthook_mem_prot_cache_*().
  *
- * Without the memory protection cache, every plthook_open*() call on ELF
- * platforms re-reads and re-parses the whole process memory map
- * (/proc/self/maps on Linux). Opening N loaded objects in a process with M
- * mappings therefore costs O(N * M), and since M grows with N this is
- * effectively quadratic. With plthook_mem_prot_cache_begin() the map is read
- * once and every open only scans an in-memory array.
+ * Without the memory protection cache, every plthook_open*() call re-reads
+ * the whole process memory map (/proc/self/maps on Linux, vm_region_64() on
+ * macOS). Opening N loaded objects in a process with M mappings therefore
+ * costs O(N * M), and since M grows with N this is effectively quadratic.
+ * With plthook_mem_prot_cache_begin() the map is read once and every open
+ * only scans an in-memory array.
  *
  * This program reproduces that situation and times both code paths:
  *
  *   1. It copies a shared library (default: ./libtest.so) N times into a
  *      temporary directory and dlopen()s every copy (distinct files give
- *      distinct link_map entries), adding N objects and ~5N mappings.
+ *      distinct loaded images), adding N objects and several mappings each.
  *   2. It optionally adds K extra anonymous mappings with alternating
  *      protections (so the kernel cannot merge them), to emulate a large
  *      process without building more libraries.
- *   3. It collects every loaded object with dl_iterate_phdr() and verifies
- *      that plthook_enum_with_prot() yields identical entries with and
- *      without the cache.
+ *   3. It collects every loaded object (dl_iterate_phdr() on ELF platforms,
+ *      the dyld image list on macOS) and verifies that
+ *      plthook_enum_with_prot() yields identical entries with and without
+ *      the cache.
  *   4. It times R passes of plthook_open_by_address() + plthook_close() over
  *      all objects, uncached and cached (alternating order), and prints a CSV
  *      line with median/min timings and the speedup.
+ *
+ * The maps_lines column is the number of /proc/self/maps lines on Linux and
+ * the number of vm_region_64() regions on macOS.
  *
  * Usage:
  *   testscalability [-n LIBS] [-k EXTRA_MAPS] [-r REPS] [-l LIBPATH]
@@ -36,7 +40,6 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <link.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +48,12 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach-o/dyld.h>
+#else
+#include <link.h>
+#endif
 #include "plthook.h"
 
 #define MODE_BOTH     0
@@ -94,6 +103,33 @@ static double median(double *v, size_t n)
     return (n % 2) ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
 }
 
+#ifdef __APPLE__
+/* Number of memory regions, as walked by plthook_osx.c's set_mem_prot(). */
+static size_t count_maps_lines(void)
+{
+    mach_port_t task = mach_task_self();
+    vm_address_t addr = 0;
+    vm_size_t size;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t info_count;
+    memory_object_name_t object = 0;
+    size_t n = 0;
+
+    for (;;) {
+        info_count = VM_REGION_BASIC_INFO_COUNT_64;
+        if (vm_region_64(task, &addr, &size, VM_REGION_BASIC_INFO_64,
+                         (vm_region_info_t)&info, &info_count, &object) != KERN_SUCCESS) {
+            break;
+        }
+        n++;
+        if (addr + size <= addr) {
+            break;
+        }
+        addr += size;
+    }
+    return n;
+}
+#else
 static size_t count_maps_lines(void)
 {
     FILE *fp = fopen("/proc/self/maps", "r");
@@ -110,6 +146,7 @@ static size_t count_maps_lines(void)
     fclose(fp);
     return n;
 }
+#endif
 
 static void copy_file(const char *src, const char *dst)
 {
@@ -133,11 +170,27 @@ static void copy_file(const char *src, const char *dst)
     close(out);
 }
 
-/* dlopen() `n` distinct copies of `libpath`. The files are unlinked right
- * after loading; the mappings remain valid until process exit. */
+/* Temporary directory holding the library copies, removed at exit. */
+static char copies_dir[4096];
+static int copies_count = 0;
+
+static void remove_library_copies(void)
+{
+    char path[4200];
+    int i;
+    for (i = 0; i < copies_count; i++) {
+        snprintf(path, sizeof(path), "%s/libscal_%d.so", copies_dir, i);
+        unlink(path);
+    }
+    if (copies_dir[0] != '\0') {
+        rmdir(copies_dir);
+    }
+}
+
+/* dlopen() `n` distinct copies of `libpath`. The files are kept until process
+ * exit because plthook_osx.c re-reads chained fixups from the image file. */
 static void load_library_copies(const char *libpath, int n)
 {
-    char tmpl[4096];
     char path[4200];
     const char *tmpdir = getenv("TMPDIR");
     int i;
@@ -145,19 +198,19 @@ static void load_library_copies(const char *libpath, int n)
     if (n <= 0) {
         return;
     }
-    snprintf(tmpl, sizeof(tmpl), "%s/plthook-scal-XXXXXX", tmpdir ? tmpdir : "/tmp");
-    if (mkdtemp(tmpl) == NULL) {
-        die("mkdtemp failed for %s", tmpl);
+    snprintf(copies_dir, sizeof(copies_dir), "%s/plthook-scal-XXXXXX", tmpdir ? tmpdir : "/tmp");
+    if (mkdtemp(copies_dir) == NULL) {
+        die("mkdtemp failed for %s", copies_dir);
     }
+    atexit(remove_library_copies);
     for (i = 0; i < n; i++) {
-        snprintf(path, sizeof(path), "%s/libscal_%d.so", tmpl, i);
+        snprintf(path, sizeof(path), "%s/libscal_%d.so", copies_dir, i);
         copy_file(libpath, path);
+        copies_count = i + 1;
         if (dlopen(path, RTLD_NOW | RTLD_LOCAL) == NULL) {
             die("dlopen failed: %s", dlerror());
         }
-        unlink(path);
     }
-    rmdir(tmpl);
 }
 
 /* Add `k` extra VMAs by alternating page protections in one anonymous map. */
@@ -183,13 +236,8 @@ static void add_extra_mappings(int k)
     }
 }
 
-static int collect_cb(struct dl_phdr_info *info, size_t size, void *data)
+static void object_list_add(object_list_t *list, const void *addr, const char *name)
 {
-    object_list_t *list = (object_list_t *)data;
-    (void)size;
-    if (info->dlpi_phdr == NULL) {
-        return 0;
-    }
     if (list->len == list->cap) {
         list->cap = list->cap ? list->cap * 2 : 64;
         list->objs = realloc(list->objs, list->cap * sizeof(object_t));
@@ -197,13 +245,40 @@ static int collect_cb(struct dl_phdr_info *info, size_t size, void *data)
             die("%s", "out of memory");
         }
     }
-    /* dlpi_phdr lies inside the object even for non-PIE executables, where
-     * dlpi_addr is 0. */
-    list->objs[list->len].addr = (void *)(uintptr_t)info->dlpi_phdr;
-    list->objs[list->len].name = strdup(info->dlpi_name[0] ? info->dlpi_name : "(main)");
+    list->objs[list->len].addr = (void *)(uintptr_t)addr;
+    list->objs[list->len].name = strdup((name && name[0]) ? name : "(main)");
     list->len++;
+}
+
+#ifdef __APPLE__
+static void collect_objects(object_list_t *list)
+{
+    uint32_t i, cnt = _dyld_image_count();
+    for (i = 0; i < cnt; i++) {
+        const struct mach_header *mh = _dyld_get_image_header(i);
+        if (mh != NULL) {
+            /* The mach header is the image base, which dladdr() resolves. */
+            object_list_add(list, mh, _dyld_get_image_name(i));
+        }
+    }
+}
+#else
+static int collect_cb(struct dl_phdr_info *info, size_t size, void *data)
+{
+    (void)size;
+    if (info->dlpi_phdr != NULL) {
+        /* dlpi_phdr lies inside the object even for non-PIE executables,
+         * where dlpi_addr is 0. */
+        object_list_add((object_list_t *)data, info->dlpi_phdr, info->dlpi_name);
+    }
     return 0;
 }
+
+static void collect_objects(object_list_t *list)
+{
+    dl_iterate_phdr(collect_cb, list);
+}
+#endif
 
 /* Keep only objects plthook can open (e.g. drops linux-vdso if unsupported). */
 static void filter_openable(object_list_t *list, size_t *skipped)
@@ -216,6 +291,9 @@ static void filter_openable(object_list_t *list, size_t *skipped)
             plthook_close(ph);
             list->objs[j++] = list->objs[i];
         } else {
+            if (*skipped < 5) {
+                fprintf(stderr, "skip: %s: %s\n", list->objs[i].name, plthook_error());
+            }
             free(list->objs[i].name);
             (*skipped)++;
         }
@@ -365,11 +443,15 @@ int main(int argc, char **argv)
 
     load_library_copies(libpath, nlibs);
     add_extra_mappings(extra);
-    dl_iterate_phdr(collect_cb, &list);
+    collect_objects(&list);
     filter_openable(&list, &skipped);
     maps_lines = count_maps_lines();
     fprintf(stderr, "setup: %d library copies, %d extra maps -> %lu objects (%lu skipped), %lu maps lines\n",
             nlibs, extra, (unsigned long)list.len, (unsigned long)skipped, (unsigned long)maps_lines);
+    if (list.len < (size_t)nlibs) {
+        /* e.g. the dynamic loader deduplicated the copies into one image. */
+        die("%s", "fewer openable objects than library copies were loaded");
+    }
 
     if (do_verify) {
         verify(&list);

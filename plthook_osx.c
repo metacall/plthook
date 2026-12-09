@@ -550,6 +550,12 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
         set_errmsg("failed to read chained fixups segment, this is only available after macOS 12 Monterrey: %s", image_name);
         return PLTHOOK_INTERNAL_ERROR;
         #endif
+    } else if (dyld_info == NULL) {
+        /* e.g. images in the dyld shared cache, whose binds are pre-resolved
+         * and which carry neither LC_DYLD_INFO(_ONLY) nor
+         * LC_DYLD_CHAINED_FIXUPS. */
+        set_errmsg("Cannot find LC_DYLD_INFO or LC_DYLD_CHAINED_FIXUPS: %s", image_name);
+        return PLTHOOK_INVALID_FILE_FORMAT;
     } else {
         nbind = 0;
         nbind = set_bind_addrs(&data, nbind, dyld_info->bind_off, dyld_info->bind_size, 0);
