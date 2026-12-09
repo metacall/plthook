@@ -2,3 +2,22 @@
 /test/android/libs/
 /test/android/obj/
 .vscode
+
+# test/Makefile build products
+/test/libtest.so
+/test/libtest.dll
+/test/libtest.a
+/test/testprog
+/test/testprog.exe
+/test/testscalability
+/test/testscalability.exe
+/test/dummy.c
+/test/dummy.o
+
+# test/Makefile scalability_profile outputs
+/test/scal_*.er/
+/test/scal_*.strace
+
+# test/Makefile scalability_check reports
+/test/scalability*.csv
+/test/scalability*.md
