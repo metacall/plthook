@@ -883,8 +883,8 @@ next_page:
 
 
 /* An arm64e chain entry carries its own layout. Report whether it binds, and
-   pull out the import ordinal and the signing details when it does. */
-static int arm64e_bind_info(const chianed_fixups_entry_t *entry, uint32_t *ordinal,
+   pull out the import ordinal, the addend and the signing details when it does. */
+static int arm64e_bind_info(const chianed_fixups_entry_t *entry, uint32_t *ordinal, int *addend,
                             int *is_auth, uint8_t *key, uint16_t *diversity, uint8_t *addr_div)
 {
     int wide = (entry->ptr_format == DYLD_CHAINED_PTR_ARM64E_USERLAND24);
@@ -898,12 +898,19 @@ static int arm64e_bind_info(const chianed_fixups_entry_t *entry, uint32_t *ordin
         *diversity = wide ? entry->ptr.arm64e_auth_bind24.diversity : entry->ptr.arm64e_auth_bind.diversity;
         *addr_div = wide ? entry->ptr.arm64e_auth_bind24.addrDiv : entry->ptr.arm64e_auth_bind.addrDiv;
         *ordinal = wide ? entry->ptr.arm64e_auth_bind24.ordinal : entry->ptr.arm64e_auth_bind.ordinal;
+        *addend = 0; /* auth binds have no addend field */
     } else {
+        uint32_t addend19 = (uint32_t)(wide ? entry->ptr.arm64e_bind24.addend : entry->ptr.arm64e_bind.addend);
         *is_auth = 0;
         *key = 0;
         *diversity = 0;
         *addr_div = 0;
         *ordinal = wide ? entry->ptr.arm64e_bind24.ordinal : entry->ptr.arm64e_bind.ordinal;
+        /* the 19-bit addend is signed (+/-256K) */
+        if (addend19 & 0x40000) {
+            addend19 |= 0xFFF80000u;
+        }
+        *addend = (int)(int32_t)addend19;
     }
     return 1;
 }
@@ -1053,12 +1060,13 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
             num_binds++;
         } else if (entry_is_arm64e(&entry) && entry.ptr.arm64e_bind.bind) {
             uint32_t ordinal = 0, name_offset;
+            int addend = 0;
             int is_auth = 0;
             uint8_t key = 0, addr_div = 0;
             uint16_t diversity = 0;
             bind_address_t *bind_addr = &d->plthook->entries[num_binds];
 
-            arm64e_bind_info(&entry, &ordinal, &is_auth, &key, &diversity, &addr_div);
+            arm64e_bind_info(&entry, &ordinal, &addend, &is_auth, &key, &diversity, &addr_div);
             if (header->imports_format != DYLD_CHAINED_IMPORT) {
                 set_errmsg("unsupported imports format %u", header->imports_format);
                 rv = PLTHOOK_INTERNAL_ERROR;
@@ -1072,7 +1080,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
             name_offset = import[ordinal].name_offset;
             bind_addr->name = symbol_pool + name_offset;
             bind_addr->addr = (void**)fileoff_to_vmaddr(d, entry.offset);
-            bind_addr->addend = 0;
+            bind_addr->addend = addend;
             bind_addr->weak = import[ordinal].weak_import;
             bind_addr->auth = (char)is_auth;
             bind_addr->key = key;
@@ -1256,11 +1264,14 @@ static void *sign_for_slot(void *func, void **slot, unsigned char key,
     }
 }
 
-/* Hand the caller something it can call, not a slot-signed pointer. */
-static void *unsign_from_slot(void *stored)
+/* Hand the caller something it can call, not a slot-signed pointer.
+   Instruction keys (IA, IB) and data keys (DA, DB) are stripped differently
+   (xpaci vs xpacd), so strip with the family the slot was signed with. */
+static void *unsign_from_slot(void *stored, unsigned char key)
 {
-    return ptrauth_sign_unauthenticated(ptrauth_strip(stored, ptrauth_key_asia),
-                                        ptrauth_key_function_pointer, 0);
+    void *raw = (key < 2) ? ptrauth_strip(stored, ptrauth_key_asia)
+                          : ptrauth_strip(stored, ptrauth_key_asda);
+    return ptrauth_sign_unauthenticated(raw, ptrauth_key_function_pointer, 0);
 }
 #endif
 
@@ -1304,7 +1315,7 @@ int plthook_replace(plthook_t *plthook, const char *funcname, void *funcaddr, vo
 matched:
         if (oldfunc) {
 #if defined(__arm64e__) && __has_include(<ptrauth.h>)
-            *oldfunc = entry.auth ? unsign_from_slot(*addr) : *addr;
+            *oldfunc = entry.auth ? unsign_from_slot(*addr, entry.key) : *addr;
 #else
             *oldfunc = *addr;
 #endif
@@ -1315,6 +1326,11 @@ matched:
 #if defined(__arm64e__) && __has_include(<ptrauth.h>)
         if (entry.auth) {
             towrite = sign_for_slot(funcaddr, addr, entry.key, entry.diversity, entry.addr_div);
+        } else {
+            /* A plain __got slot holds a raw pointer and is used without
+               authentication; a signed funcaddr would leave PAC bits in it.
+               Stripping is a no-op for a pointer that is not signed. */
+            towrite = ptrauth_strip(funcaddr, ptrauth_key_function_pointer);
         }
 #endif
         if (!(entry.prot & PROT_WRITE)) {
