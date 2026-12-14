@@ -1,0 +1,250 @@
+/*
+ * Parser test for Mach-O images that this process cannot execute.
+ *
+ * GitHub-hosted macOS runners kill any third-party arm64e process at exec
+ * (it needs the -arm64e_preview_abi boot-arg), so testprog cannot be run as
+ * arm64e there. Parsing the fixup chains does not need to execute any arm64e
+ * code though: plthook_open_real only reads the load commands from the mach
+ * header in memory, __LINKEDIT through vmaddr - fileoff + slide, and the
+ * chain contents from the file on disk.
+ *
+ * So this program maps the image itself (each segment at its vmaddr relative
+ * to a reserved base, the same layout dyld would give it), runs the real
+ * parser on it, and checks the result against the fixups reported by
+ * `xcrun dyld_info -fixups`.
+ *
+ * usage: testarm64e <image> <expected>
+ *   <expected> has one "<address> <dylib>/<symbol>" line per bind, as printed
+ *   by: xcrun dyld_info -fixups <image> | awk '$4 ~ /bind/ { print $3, $5 }'
+ *
+ * https://github.com/metacall/plthook/pull/27
+ */
+#include <mach-o/dyld.h>
+
+/* Let the test supply the slide of the image it maps by hand, instead of
+   asking dyld for an image it has never loaded. */
+static intptr_t test_slide;
+#define _dyld_get_image_vmaddr_slide(idx) ((void)(idx), test_slide)
+
+#include "../plthook_osx.c"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <mach-o/loader.h>
+
+#define MAX_EXPECTED 256
+
+typedef struct {
+    uint64_t address;
+    char name[256];
+    int found;
+} expected_bind_t;
+
+static void die(const char *fmt, ...) __attribute__((__format__ (__printf__, 1, 2), __noreturn__));
+
+static void die(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "Error: ");
+    vfprintf(stderr, fmt, ap);
+    fprintf(stderr, "\n");
+    va_end(ap);
+    exit(1);
+}
+
+static const char *cpu_name(cpu_type_t type, cpu_subtype_t subtype)
+{
+    if (type == CPU_TYPE_ARM64) {
+        return (((uint32_t)subtype & ~(uint32_t)CPU_SUBTYPE_MASK) == (uint32_t)CPU_SUBTYPE_ARM64E) ? "arm64e" : "arm64";
+    }
+    if (type == CPU_TYPE_X86_64) {
+        return "x86_64";
+    }
+    return "unknown";
+}
+
+/* Map a thin 64-bit Mach-O file the way dyld lays it out in memory, read only.
+   Returns its mach header; *slide_out gets the slide of the mapping. */
+static const struct mach_header_64 *map_image(const char *path, intptr_t *slide_out)
+{
+    struct mach_header_64 hdr;
+    struct stat st;
+    uint8_t *cmds, *reserved;
+    const struct load_command *cmd;
+    uint64_t min_vmaddr = UINT64_MAX, max_vmaddr = 0, mh_vmaddr = UINT64_MAX;
+    uint32_t i;
+    int fd = open(path, O_RDONLY);
+
+    if (fd == -1) {
+        die("cannot open %s: %s", path, strerror(errno));
+    }
+    if (fstat(fd, &st) != 0) {
+        die("cannot stat %s: %s", path, strerror(errno));
+    }
+    if (pread(fd, &hdr, sizeof(hdr), 0) != (ssize_t)sizeof(hdr)) {
+        die("cannot read the mach header of %s", path);
+    }
+    if (hdr.magic != MH_MAGIC_64) {
+        die("%s is not a thin 64-bit Mach-O file (magic 0x%x)", path, hdr.magic);
+    }
+    cmds = malloc(hdr.sizeofcmds);
+    if (cmds == NULL) {
+        die("out of memory");
+    }
+    if (pread(fd, cmds, hdr.sizeofcmds, sizeof(hdr)) != (ssize_t)hdr.sizeofcmds) {
+        die("cannot read the load commands of %s", path);
+    }
+
+    /* The address range covered by the segments with file contents.
+       __PAGEZERO has no file contents and is left out. */
+    cmd = (const struct load_command *)cmds;
+    for (i = 0; i < hdr.ncmds; i++) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (seg->filesize != 0) {
+                if (seg->vmaddr < min_vmaddr) {
+                    min_vmaddr = seg->vmaddr;
+                }
+                if (seg->vmaddr + seg->vmsize > max_vmaddr) {
+                    max_vmaddr = seg->vmaddr + seg->vmsize;
+                }
+                if (seg->fileoff == 0) {
+                    mh_vmaddr = seg->vmaddr;
+                }
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    if (min_vmaddr == UINT64_MAX || mh_vmaddr == UINT64_MAX) {
+        die("no segment maps the mach header of %s", path);
+    }
+
+    reserved = mmap(NULL, max_vmaddr - min_vmaddr, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (reserved == MAP_FAILED) {
+        die("cannot reserve %llu bytes: %s", (unsigned long long)(max_vmaddr - min_vmaddr), strerror(errno));
+    }
+
+    cmd = (const struct load_command *)cmds;
+    for (i = 0; i < hdr.ncmds; i++) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cmd;
+            if (seg->filesize != 0) {
+                void *at = reserved + (seg->vmaddr - min_vmaddr);
+                if (seg->fileoff + seg->filesize > (uint64_t)st.st_size) {
+                    die("segment %.16s of %s is past the end of the file", seg->segname, path);
+                }
+                if (mmap(at, seg->filesize, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, (off_t)seg->fileoff) == MAP_FAILED) {
+                    die("cannot map segment %.16s of %s: %s", seg->segname, path, strerror(errno));
+                }
+            }
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    free(cmds);
+    close(fd);
+
+    *slide_out = (intptr_t)reserved - (intptr_t)min_vmaddr;
+    return (const struct mach_header_64 *)(reserved + (mh_vmaddr - min_vmaddr));
+}
+
+static size_t read_expected(const char *path, expected_bind_t *expected)
+{
+    FILE *fp = fopen(path, "r");
+    char line[1024];
+    size_t num = 0;
+
+    if (fp == NULL) {
+        die("cannot open %s: %s", path, strerror(errno));
+    }
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char addr[64], target[512];
+        const char *sym;
+
+        if (sscanf(line, "%63s %511s", addr, target) != 2) {
+            continue;
+        }
+        /* "libSystem/_strtod" -> "_strtod" */
+        sym = strrchr(target, '/');
+        sym = sym ? sym + 1 : target;
+        if (strcmp(sym, "__tlv_bootstrap") == 0) {
+            continue; /* plthook_enum_entry skips it too */
+        }
+        if (num == MAX_EXPECTED) {
+            die("too many binds in %s", path);
+        }
+        expected[num].address = strtoull(addr, NULL, 16);
+        strncpy(expected[num].name, sym, sizeof(expected[num].name) - 1);
+        expected[num].found = 0;
+        num++;
+    }
+    fclose(fp);
+    if (num == 0) {
+        die("no binds in %s, check the output of dyld_info -fixups", path);
+    }
+    return num;
+}
+
+int main(int argc, char **argv)
+{
+    static expected_bind_t expected[MAX_EXPECTED];
+    const struct mach_header_64 *mh;
+    plthook_t *plthook;
+    plthook_entry_t entry;
+    unsigned int pos = 0;
+    size_t num_expected, num_entries = 0, i;
+    int failed = 0;
+
+    if (argc != 3) {
+        fprintf(stderr, "usage: %s <image> <expected>\n", argv[0]);
+        return 2;
+    }
+    num_expected = read_expected(argv[2], expected);
+    mh = map_image(argv[1], &test_slide);
+
+    printf("%s: %s, %zu binds expected\n", argv[1], cpu_name(mh->cputype, mh->cpusubtype), num_expected);
+
+    if (plthook_open_real(&plthook, 0, (const struct mach_header *)mh, argv[1]) != 0) {
+        die("plthook_open_real(%s): %s", argv[1], plthook_error());
+    }
+
+    while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
+        /* dyld_info prints addresses relative to the mach header for
+           dylibs; accept the unslid vmaddr as well. */
+        uint64_t from_mh = (uint64_t)((uintptr_t)entry.addr - (uintptr_t)mh);
+        uint64_t vmaddr = (uint64_t)((uintptr_t)entry.addr - (uintptr_t)test_slide);
+        int matched = 0;
+
+        num_entries++;
+        for (i = 0; i < num_expected; i++) {
+            if (strcmp(expected[i].name, entry.name) == 0
+                && (expected[i].address == from_mh || expected[i].address == vmaddr)) {
+                expected[i].found = 1;
+                matched = 1;
+            }
+        }
+        printf("  %-24s 0x%08llx %s\n", entry.name, (unsigned long long)from_mh, matched ? "ok" : "UNEXPECTED");
+        if (!matched) {
+            failed = 1;
+        }
+    }
+    plthook_close(plthook);
+
+    for (i = 0; i < num_expected; i++) {
+        if (!expected[i].found) {
+            fprintf(stderr, "Error: %s at 0x%08llx is not enumerated by plthook\n",
+                    expected[i].name, (unsigned long long)expected[i].address);
+            failed = 1;
+        }
+    }
+    if (num_entries != num_expected) {
+        fprintf(stderr, "Error: plthook enumerated %zu binds, dyld_info reports %zu\n", num_entries, num_expected);
+        failed = 1;
+    }
+    if (failed) {
+        return 1;
+    }
+    printf("success\n");
+    return 0;
+}

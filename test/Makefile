@@ -139,9 +139,39 @@ relro_pie_tests:
 # __auth_got, whose slots hold signed pointers. testprog both enumerates the
 # imports and calls through the hooked slots, so this covers parsing the
 # arm64e chains and writing correctly signed replacements.
+# macOS kills third-party arm64e processes at exec unless the
+# -arm64e_preview_abi boot-arg is set, so this is skipped where it cannot run
+# (e.g. GitHub-hosted runners). parse_arm64e_tests covers the parser there.
 arm64e_tests:
 	@echo ------------ check arm64e ------------
-	$(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e"
+	@echo 'int main(void) { return 0; }' > arm64e_probe.c
+	$(CC) -arch arm64e -o arm64e_probe arm64e_probe.c
+	@if ./arm64e_probe; then \
+	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e"; \
+	else \
+	  echo "skip: this machine cannot execute arm64e binaries (requires the -arm64e_preview_abi boot-arg)"; \
+	fi
+
+# Run the Mach-O parser on arm64 and arm64e images (libtest and testprog)
+# without executing them, and compare the enumerated binds with
+# `dyld_info -fixups`. testarm64e runs natively, so this works on any
+# macOS host. arm64 is the control: it must always pass.
+PARSE_ARCHS = arm64 arm64e
+
+testarm64e$(EXEEXT): testarm64e.c ../plthook_osx.c ../plthook.h
+	$(CC) $(CFLAGS) -o testarm64e$(EXEEXT) -I.. testarm64e.c $(LDFLAGS)
+
+parse_arm64e_tests: testarm64e$(EXEEXT)
+	@set -e; for arch in $(PARSE_ARCHS); do \
+	  echo "------------ check parser on $$arch images ------------"; \
+	  $(CC) $(CFLAGS_SHARED) $(CFLAGS_WARNING) -arch $$arch -DLIBTEST_DLL -o libtest_$$arch.so libtest.c; \
+	  $(CC) $(CFLAGS_WARNING) -arch $$arch -o testprog_$$arch -I.. testprog.c testlazybinding.c ../plthook_osx.c libtest_$$arch.so -ldl; \
+	  for img in libtest_$$arch.so testprog_$$arch; do \
+	    xcrun dyld_info -fixups $$img; \
+	    xcrun dyld_info -fixups $$img | awk '$$4 ~ /bind/ { print $$3, $$5 }' > $$img.binds; \
+	    ./testarm64e$(EXEEXT) $$img $$img.binds; \
+	  done; \
+	done
 
 relro_pie_m32_tests:
 	@echo ------------ check 32-bit ------------
@@ -165,3 +195,4 @@ relro_pie_tests_on_valgrind:
 
 clean:
 	$(RM) libtest.$(SOEXT) testprog$(EXEEXT)
+	$(RM) testarm64e$(EXEEXT) libtest_*.so testprog_* *.binds arm64e_probe arm64e_probe.c

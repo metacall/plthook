@@ -230,10 +230,9 @@ jobs:
     - name: Tests
       run: |
         make run_tests
-    - name: Tests arm64e
-      if: ${{ !endsWith(matrix.os, '-intel') }} # arm64e only exists on Apple Silicon
+    - name: Tests arm64e parser
       run: |
-        make arm64e_tests
+        make parse_arm64e_tests
 
   tests_on_windows:
     name: Tests on Windows (x86 and x64)
