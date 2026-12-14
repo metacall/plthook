@@ -16,11 +16,16 @@
  * address diversity. plthook_replace signs the replacement from those fields,
  * so they must match what dyld uses.
  *
- * usage: testarm64e <image> <expected>
+ * usage: testarm64e <image> <expected> [<from>:<to>]
  *   <expected> has one line per bind, as printed by:
  *     xcrun dyld_info -fixups <image> | awk '$4 ~ /bind/ { print $3, $5, $6, $7, $8 }'
  *   i.e. "<address> <dylib>/<symbol>" for a plain bind and
  *   "<address> <dylib>/<symbol> (div=0x0000 ad=1 key=IA)" for an auth-bind.
+ *   <from>:<to> (e.g. 1:9) rewrites the pointer format of every chained-fixup
+ *   segment from <from> to <to> in a private copy of the mapping before
+ *   parsing. The linker never emits DYLD_CHAINED_PTR_ARM64E_USERLAND (9) for
+ *   ordinary images, and its bind layout is the same as DYLD_CHAINED_PTR_ARM64E
+ *   (1), so this is how format 9 is covered (synthetically).
  *
  * https://github.com/metacall/plthook/pull/27
  */
@@ -76,7 +81,7 @@ static const char *cpu_name(cpu_type_t type, cpu_subtype_t subtype)
 
 /* Map a thin 64-bit Mach-O file the way dyld lays it out in memory, read only.
    Returns its mach header; *slide_out gets the slide of the mapping. */
-static const struct mach_header_64 *map_image(const char *path, intptr_t *slide_out)
+static const struct mach_header_64 *map_image(const char *path, intptr_t *slide_out, int writable)
 {
     struct mach_header_64 hdr;
     struct stat st;
@@ -144,7 +149,9 @@ static const struct mach_header_64 *map_image(const char *path, intptr_t *slide_
                 if (seg->fileoff + seg->filesize > (uint64_t)st.st_size) {
                     die("segment %.16s of %s is past the end of the file", seg->segname, path);
                 }
-                if (mmap(at, seg->filesize, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, (off_t)seg->fileoff) == MAP_FAILED) {
+                /* MAP_PRIVATE: a writable mapping is copy-on-write, the file is never changed */
+                int prot = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
+                if (mmap(at, seg->filesize, prot, MAP_PRIVATE | MAP_FIXED, fd, (off_t)seg->fileoff) == MAP_FAILED) {
                     die("cannot map segment %.16s of %s: %s", seg->segname, path, strerror(errno));
                 }
             }
@@ -156,6 +163,49 @@ static const struct mach_header_64 *map_image(const char *path, intptr_t *slide_
 
     *slide_out = (intptr_t)reserved - (intptr_t)min_vmaddr;
     return (const struct mach_header_64 *)(reserved + (mh_vmaddr - min_vmaddr));
+}
+
+/* Rewrite the pointer format of every chained-fixup segment of a writable
+   mapping from `from` to `to`. plthook reads the segment starts from memory
+   (only the chain contents come from the file), so it sees the new format. */
+static void override_pointer_format(const struct mach_header_64 *mh, intptr_t slide, unsigned int from, unsigned int to)
+{
+    const struct load_command *cmd = (const struct load_command *)(mh + 1);
+    const struct segment_command_64 *linkedit = NULL;
+    const struct linkedit_data_command *fixups = NULL;
+    const struct dyld_chained_fixups_header *header;
+    struct dyld_chained_starts_in_image *starts;
+    unsigned int changed = 0;
+    uint32_t i;
+
+    for (i = 0; i < mh->ncmds; i++) {
+        if (cmd->cmd == LC_SEGMENT_64 && strcmp(((const struct segment_command_64 *)cmd)->segname, "__LINKEDIT") == 0) {
+            linkedit = (const struct segment_command_64 *)cmd;
+        } else if (cmd->cmd == LC_DYLD_CHAINED_FIXUPS) {
+            fixups = (const struct linkedit_data_command *)cmd;
+        }
+        cmd = (const struct load_command *)((const uint8_t *)cmd + cmd->cmdsize);
+    }
+    if (linkedit == NULL || fixups == NULL) {
+        die("no __LINKEDIT segment or LC_DYLD_CHAINED_FIXUPS to override the pointer format");
+    }
+    header = (const struct dyld_chained_fixups_header *)(uintptr_t)(linkedit->vmaddr + (uint64_t)slide + (fixups->dataoff - linkedit->fileoff));
+    starts = (struct dyld_chained_starts_in_image *)(uintptr_t)((uintptr_t)header + header->starts_offset);
+    for (i = 0; i < starts->seg_count; i++) {
+        struct dyld_chained_starts_in_segment *seg;
+        if (starts->seg_info_offset[i] == 0) {
+            continue;
+        }
+        seg = (struct dyld_chained_starts_in_segment *)(uintptr_t)((uintptr_t)starts + starts->seg_info_offset[i]);
+        if (seg->pointer_format != from) {
+            die("segment %u has pointer_format %u, expected %u", i, (unsigned int)seg->pointer_format, from);
+        }
+        seg->pointer_format = (uint16_t)to;
+        changed++;
+    }
+    if (changed == 0) {
+        die("no chained-fixup segment to override");
+    }
 }
 
 static size_t read_expected(const char *path, expected_bind_t *expected)
@@ -219,13 +269,22 @@ int main(int argc, char **argv)
     unsigned int pos = 0;
     size_t num_expected, num_entries = 0, i;
     int failed = 0;
+    unsigned int format_from = 0, format_to = 0;
 
-    if (argc != 3) {
-        fprintf(stderr, "usage: %s <image> <expected>\n", argv[0]);
+    if (argc != 3 && argc != 4) {
+        fprintf(stderr, "usage: %s <image> <expected> [<from>:<to>]\n", argv[0]);
+        return 2;
+    }
+    if (argc == 4 && sscanf(argv[3], "%u:%u", &format_from, &format_to) != 2) {
+        fprintf(stderr, "invalid pointer format override '%s', expected <from>:<to>\n", argv[3]);
         return 2;
     }
     num_expected = read_expected(argv[2], expected);
-    mh = map_image(argv[1], &test_slide);
+    mh = map_image(argv[1], &test_slide, argc == 4);
+    if (argc == 4) {
+        override_pointer_format(mh, test_slide, format_from, format_to);
+        printf("%s: pointer_format %u read as %u (synthetic)\n", argv[1], format_from, format_to);
+    }
 
     printf("%s: %s, %zu binds expected\n", argv[1], cpu_name(mh->cputype, mh->cpusubtype), num_expected);
     /* keep the output in order with the errors written to stderr */

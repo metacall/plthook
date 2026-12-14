@@ -101,7 +101,7 @@ endif
 all: libtest.$(SOEXT) testprog$(EXEEXT)
 
 libtest.$(SOEXT): libtest.c libtest.h
-	$(CC) $(CFLAGS_SHARED) $(CFLAGS) -DLIBTEST_DLL -o libtest.$(SOEXT) libtest.c $(DEF_FILE) -lm $(LDFLAGS)
+	$(CC) $(CFLAGS_SHARED) $(CFLAGS) $(LIBTEST_CFLAGS) -DLIBTEST_DLL -o libtest.$(SOEXT) libtest.c $(DEF_FILE) -lm $(LDFLAGS)
 
 testprog$(EXEEXT): testprog.c testlazybinding.c ../$(PLTHOOK_C) libtest.h
 	$(CC) $(CFLAGS_EXE) $(CFLAGS) -o testprog$(EXEEXT) -I.. testprog.c testlazybinding.c ../$(PLTHOOK_C) -L. -ltest $(LIBS) $(LDFLAGS)
@@ -151,13 +151,22 @@ arm64e_tests:
 	$(CC) -arch arm64e -o arm64e_probe arm64e_probe.c
 	otool -hv arm64e_probe
 	@if ./arm64e_probe; then \
-	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e"; \
+	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e" && \
+	  echo "------------ check arm64e with libtest in DYLD_CHAINED_PTR_ARM64E (1) ------------" && \
+	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e" "LIBTEST_CFLAGS=$(ARM64E_FMT1_CFLAGS)" && \
+	  otool -hv libtest.so && \
+	  xcrun dyld_info -fixup_chains libtest.so | grep -E 'pointer_format: +1 '; \
 	elif [ -n "$(ARM64E_REQUIRED)" ]; then \
 	  echo "error: this machine cannot execute arm64e binaries (needs ptrauth ABI USR01 from the Xcode 26 toolchain, or the -arm64e_preview_abi boot-arg)"; \
 	  exit 1; \
 	else \
 	  echo "skip: this machine cannot execute arm64e binaries (needs ptrauth ABI USR01 from the Xcode 26 toolchain, or the -arm64e_preview_abi boot-arg)"; \
 	fi
+
+# Deployment target that makes the linker emit DYLD_CHAINED_PTR_ARM64E (1)
+# instead of DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12). The tests below check
+# the format they get, so a toolchain change cannot silently drop coverage.
+ARM64E_FMT1_CFLAGS = -mmacosx-version-min=11.0
 
 # Run the Mach-O parser on arm64 and arm64e images (libtest and testprog)
 # without executing them, and compare the enumerated binds with
@@ -180,6 +189,17 @@ parse_arm64e_tests: testarm64e$(EXEEXT)
 	    ./testarm64e$(EXEEXT) $$img $$img.binds; \
 	  done; \
 	done
+	@set -e; \
+	echo "------------ check that arm64e images default to DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12) ------------"; \
+	xcrun dyld_info -fixup_chains libtest_arm64e.so | grep -E 'pointer_format: +12 '; \
+	echo "------------ check parser on DYLD_CHAINED_PTR_ARM64E (1) ------------"; \
+	$(CC) $(CFLAGS_SHARED) $(CFLAGS_WARNING) -arch arm64e $(ARM64E_FMT1_CFLAGS) -DLIBTEST_DLL -o libtest_arm64e_fmt1.so libtest.c; \
+	xcrun dyld_info -fixups libtest_arm64e_fmt1.so; \
+	xcrun dyld_info -fixup_chains libtest_arm64e_fmt1.so | grep -E 'pointer_format: +1 '; \
+	xcrun dyld_info -fixups libtest_arm64e_fmt1.so | awk '$$4 ~ /bind/ { print $$3, $$5, $$6, $$7, $$8 }' > libtest_arm64e_fmt1.so.binds; \
+	./testarm64e$(EXEEXT) libtest_arm64e_fmt1.so libtest_arm64e_fmt1.so.binds; \
+	echo "------------ check parser on DYLD_CHAINED_PTR_ARM64E_USERLAND (9), synthetic ------------"; \
+	./testarm64e$(EXEEXT) libtest_arm64e_fmt1.so libtest_arm64e_fmt1.so.binds 1:9
 
 relro_pie_m32_tests:
 	@echo ------------ check 32-bit ------------
