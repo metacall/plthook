@@ -465,6 +465,85 @@ static void test_pac_enforced_arm64e(void)
         exit(1);
     }
 }
+
+/* Signed slots with the other keys, without address diversity and with
+   non-zero diversity. A constant initializer of a __ptrauth-qualified
+   pointer with an imported function becomes an auth-bind with that schema,
+   so plthook_replace must sign the replacement the same way and return a
+   callable oldfunc (DA/DB slots need xpacd to strip). Each slot has its own
+   import so that plthook_replace finds that slot and not a __auth_got one. */
+typedef double (*atof_t)(const char *);
+typedef float (*strtof_t)(const char *, char **);
+typedef long double (*strtold_t)(const char *, char **);
+typedef long (*atol_t)(const char *);
+
+static atof_t __ptrauth(ptrauth_key_asia, 0, 0) volatile ptrauth_ia_noaddr = atof;
+static strtof_t __ptrauth(ptrauth_key_asib, 1, 0x1234) volatile ptrauth_ib = strtof;
+static strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da = strtold;
+static atol_t __ptrauth(ptrauth_key_asdb, 1, 0x9abc) volatile ptrauth_db = atol;
+
+static atof_t orig_atof;
+static strtof_t orig_strtof;
+static strtold_t orig_strtold;
+static atol_t orig_atol;
+static int hooked_atof;
+static int hooked_strtof;
+static int hooked_strtold;
+static int hooked_atol;
+
+static double hook_atof(const char *s)
+{
+    hooked_atof = 1;
+    return orig_atof(s);
+}
+
+static float hook_strtof(const char *s, char **e)
+{
+    hooked_strtof = 1;
+    return orig_strtof(s, e);
+}
+
+static long double hook_strtold(const char *s, char **e)
+{
+    hooked_strtold = 1;
+    return orig_strtold(s, e);
+}
+
+static long hook_atol(const char *s)
+{
+    hooked_atol = 1;
+    return orig_atol(s);
+}
+
+#define REPLACE_SIGNED(name, hook, orig) do { \
+    union { __typeof__(&hook) fp; void *ptr; } h__ = { &hook }; \
+    union { __typeof__(orig) *fpp; void **ptr; } o__ = { &orig }; \
+    CHK_PH(plthook_replace(plthook, name, h__.ptr, o__.ptr)); \
+} while (0)
+
+static void test_ptrauth_schemas_arm64e(void)
+{
+    plthook_t *plthook;
+
+    CHK_PH(plthook_open(&plthook, NULL));
+    REPLACE_SIGNED("atof", hook_atof, orig_atof);         /* IA, no address diversity */
+    REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IB, address diversity, 0x1234 */
+    REPLACE_SIGNED("strtold", hook_strtold, orig_strtold); /* DA, no address diversity, 0x5678 */
+    REPLACE_SIGNED("atol", hook_atol, orig_atol);         /* DB, address diversity, 0x9abc */
+    plthook_close(plthook);
+
+    /* Each call authenticates its slot with that slot's schema (a wrong
+       signature faults), runs the hook, and calls the original through
+       oldfunc. */
+    if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof
+        || ptrauth_ib("2.5", NULL) != 2.5f || !hooked_strtof
+        || ptrauth_da("3.5", NULL) != 3.5L || !hooked_strtold
+        || ptrauth_db("42") != 42 || !hooked_atol) {
+        fprintf(stderr, "ptrauth schemas: hooked atof %d, strtof %d, strtold %d, atol %d\n",
+                hooked_atof, hooked_strtof, hooked_strtold, hooked_atol);
+        exit(1);
+    }
+}
 #endif
 
 int main(int argc, char **argv)
@@ -499,6 +578,7 @@ int main(int argc, char **argv)
 #if defined(__APPLE__) && defined(__arm64e__)
     test_pac_enforced_arm64e();
     test_plain_got_slot_arm64e();
+    test_ptrauth_schemas_arm64e();
 #endif
     hook_function_calls_in_executable(open_mode);
     hook_function_calls_in_library(open_mode);
