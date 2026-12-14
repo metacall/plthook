@@ -531,6 +531,31 @@ static long hook_atol(const char *s)
     return orig_atol(s);
 }
 
+/* Progress on stderr (unbuffered), so the last line before a crash names
+   the arm64e step that crashed. */
+#define ARM64E_STEP(...) do { \
+    fprintf(stderr, "arm64e: " __VA_ARGS__); \
+    fputc('\n', stderr); \
+} while (0)
+
+/* Print the slot plthook_replace will write for `name` and how it is
+   signed, and whether it is the global `var` the test calls through. */
+static void show_signed_slot(plthook_t *plthook, const char *name, uintptr_t var)
+{
+    plthook_entry_t entry;
+    unsigned int pos = 0;
+
+    while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
+        if (strcmp(entry.name, name) == 0) {
+            ARM64E_STEP("%s slot %p (global %p%s) auth=%d key=%u div=0x%04x ad=%d", name,
+                        (void *)entry.addr, (void *)var,
+                        (uintptr_t)entry.addr == var ? "" : ", MISMATCH",
+                        entry.auth, (unsigned int)entry.key, (unsigned int)entry.diversity,
+                        entry.addr_div != 0);
+        }
+    }
+}
+
 #define REPLACE_SIGNED(name, hook, orig) do { \
     union { __typeof__(&hook) fp; void *ptr; } h__ = { &hook }; \
     union { __typeof__(orig) *fpp; void **ptr; } o__ = { &orig }; \
@@ -542,6 +567,10 @@ static void test_ptrauth_schemas_arm64e(void)
     plthook_t *plthook;
 
     CHK_PH(plthook_open(&plthook, NULL));
+    show_signed_slot(plthook, "_atof", (uintptr_t)&ptrauth_ia_noaddr);
+    show_signed_slot(plthook, "_strtof", (uintptr_t)&ptrauth_ib);
+    show_signed_slot(plthook, "_strtold", (uintptr_t)&ptrauth_da);
+    show_signed_slot(plthook, "_atol", (uintptr_t)&ptrauth_db);
     REPLACE_SIGNED("atof", hook_atof, orig_atof);         /* IA, no address diversity */
     REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IB, address diversity, 0x1234 */
     REPLACE_SIGNED("strtold", hook_strtold, orig_strtold); /* DA, no address diversity, 0x5678 */
@@ -551,14 +580,27 @@ static void test_ptrauth_schemas_arm64e(void)
     /* Each call authenticates its slot with that slot's schema (a wrong
        signature faults), runs the hook, and calls the original through
        oldfunc. */
-    if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof
-        || ptrauth_ib("2.5", NULL) != 2.5f || !hooked_strtof
-        || ptrauth_da("3.5", NULL) != 3.5L || !hooked_strtold
-        || ptrauth_db("42") != 42 || !hooked_atol) {
-        fprintf(stderr, "ptrauth schemas: hooked atof %d, strtof %d, strtold %d, atol %d\n",
-                hooked_atof, hooked_strtof, hooked_strtold, hooked_atol);
-        exit(1);
+    ARM64E_STEP("call through IA, no address diversity");
+    if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof) {
+        goto error;
     }
+    ARM64E_STEP("call through IB, address diversity, 0x1234");
+    if (ptrauth_ib("2.5", NULL) != 2.5f || !hooked_strtof) {
+        goto error;
+    }
+    ARM64E_STEP("call through DA, no address diversity, 0x5678");
+    if (ptrauth_da("3.5", NULL) != 3.5L || !hooked_strtold) {
+        goto error;
+    }
+    ARM64E_STEP("call through DB, address diversity, 0x9abc");
+    if (ptrauth_db("42") != 42 || !hooked_atol) {
+        goto error;
+    }
+    return;
+error:
+    fprintf(stderr, "ptrauth schemas: hooked atof %d, strtof %d, strtold %d, atol %d\n",
+            hooked_atof, hooked_strtof, hooked_strtold, hooked_atol);
+    exit(1);
 }
 #endif
 
@@ -592,9 +634,13 @@ int main(int argc, char **argv)
 #endif
 
 #if defined(__APPLE__) && defined(__arm64e__)
+    ARM64E_STEP("check that pointer authentication is enforced");
     test_pac_enforced_arm64e();
+    ARM64E_STEP("plain __got slot");
     test_plain_got_slot_arm64e();
+    ARM64E_STEP("signing schemas");
     test_ptrauth_schemas_arm64e();
+    ARM64E_STEP("hooking strtod_cdecl and strtod");
 #endif
     hook_function_calls_in_executable(open_mode);
     hook_function_calls_in_library(open_mode);
