@@ -11,11 +11,16 @@
  * So this program maps the image itself (each segment at its vmaddr relative
  * to a reserved base, the same layout dyld would give it), runs the real
  * parser on it, and checks the result against the fixups reported by
- * `xcrun dyld_info -fixups`.
+ * `xcrun dyld_info -fixups`: the symbol and slot address of every bind, and
+ * for arm64e signed slots (auth-bind) how dyld signs them: key, diversity and
+ * address diversity. plthook_replace signs the replacement from those fields,
+ * so they must match what dyld uses.
  *
  * usage: testarm64e <image> <expected>
- *   <expected> has one "<address> <dylib>/<symbol>" line per bind, as printed
- *   by: xcrun dyld_info -fixups <image> | awk '$4 ~ /bind/ { print $3, $5 }'
+ *   <expected> has one line per bind, as printed by:
+ *     xcrun dyld_info -fixups <image> | awk '$4 ~ /bind/ { print $3, $5, $6, $7, $8 }'
+ *   i.e. "<address> <dylib>/<symbol>" for a plain bind and
+ *   "<address> <dylib>/<symbol> (div=0x0000 ad=1 key=IA)" for an auth-bind.
  *
  * https://github.com/metacall/plthook/pull/27
  */
@@ -39,6 +44,10 @@ typedef struct {
     uint64_t address;
     char name[256];
     int found;
+    int auth;
+    unsigned int key;       /* 0 IA, 1 IB, 2 DA, 3 DB */
+    unsigned int diversity;
+    unsigned int addr_div;
 } expected_bind_t;
 
 static void die(const char *fmt, ...) __attribute__((__format__ (__printf__, 1, 2), __noreturn__));
@@ -159,10 +168,12 @@ static size_t read_expected(const char *path, expected_bind_t *expected)
         die("cannot open %s: %s", path, strerror(errno));
     }
     while (fgets(line, sizeof(line), fp) != NULL) {
-        char addr[64], target[512];
+        char addr[64], target[512], key[3] = "";
+        unsigned int diversity = 0, addr_div = 0;
         const char *sym;
+        int n = sscanf(line, "%63s %511s (div=%x ad=%u key=%2s", addr, target, &diversity, &addr_div, key);
 
-        if (sscanf(line, "%63s %511s", addr, target) != 2) {
+        if (n < 2) {
             continue;
         }
         /* "libSystem/_strtod" -> "_strtod" */
@@ -177,6 +188,19 @@ static size_t read_expected(const char *path, expected_bind_t *expected)
         expected[num].address = strtoull(addr, NULL, 16);
         strncpy(expected[num].name, sym, sizeof(expected[num].name) - 1);
         expected[num].found = 0;
+        expected[num].auth = (n == 5);
+        if (expected[num].auth) {
+            static const char *const keys[] = {"IA", "IB", "DA", "DB"};
+            unsigned int k;
+            for (k = 0; k < 4 && strcmp(keys[k], key) != 0; k++) {
+            }
+            if (k == 4) {
+                die("unknown key '%s' for %s in %s", key, sym, path);
+            }
+            expected[num].key = k;
+            expected[num].diversity = diversity;
+            expected[num].addr_div = addr_div;
+        }
         num++;
     }
     fclose(fp);
@@ -204,6 +228,8 @@ int main(int argc, char **argv)
     mh = map_image(argv[1], &test_slide);
 
     printf("%s: %s, %zu binds expected\n", argv[1], cpu_name(mh->cputype, mh->cpusubtype), num_expected);
+    /* keep the output in order with the errors written to stderr */
+    fflush(stdout);
 
     if (plthook_open_real(&plthook, 0, (const struct mach_header *)mh, argv[1]) != 0) {
         die("plthook_open_real(%s): %s", argv[1], plthook_error());
@@ -214,18 +240,33 @@ int main(int argc, char **argv)
            dylibs; accept the unslid vmaddr as well. */
         uint64_t from_mh = (uint64_t)((uintptr_t)entry.addr - (uintptr_t)mh);
         uint64_t vmaddr = (uint64_t)((uintptr_t)entry.addr - (uintptr_t)test_slide);
-        int matched = 0;
+        const char *status = "UNEXPECTED";
 
         num_entries++;
         for (i = 0; i < num_expected; i++) {
-            if (strcmp(expected[i].name, entry.name) == 0
-                && (expected[i].address == from_mh || expected[i].address == vmaddr)) {
-                expected[i].found = 1;
-                matched = 1;
+            expected_bind_t *e = &expected[i];
+            if (strcmp(e->name, entry.name) == 0
+                && (e->address == from_mh || e->address == vmaddr)) {
+                e->found = 1;
+                if (!e->auth) {
+                    status = entry.auth ? "AUTH MISMATCH (dyld_info: plain bind)" : "ok";
+                } else if (!entry.auth) {
+                    status = "AUTH MISMATCH (dyld_info: auth-bind)";
+                } else if ((unsigned int)entry.key != e->key || (unsigned int)entry.diversity != e->diversity
+                           || (entry.addr_div != 0) != (e->addr_div != 0)) {
+                    status = "AUTH MISMATCH";
+                } else {
+                    status = "ok";
+                }
             }
         }
-        printf("  %-24s 0x%08llx %s\n", entry.name, (unsigned long long)from_mh, matched ? "ok" : "UNEXPECTED");
-        if (!matched) {
+        if (entry.auth) {
+            printf("  %-24s 0x%08llx key=%u div=0x%04x ad=%d %s\n", entry.name, (unsigned long long)from_mh,
+                   (unsigned int)entry.key, (unsigned int)entry.diversity, entry.addr_div != 0, status);
+        } else {
+            printf("  %-24s 0x%08llx %s\n", entry.name, (unsigned long long)from_mh, status);
+        }
+        if (strcmp(status, "ok") != 0) {
             failed = 1;
         }
     }

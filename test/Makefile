@@ -154,7 +154,8 @@ arm64e_tests:
 
 # Run the Mach-O parser on arm64 and arm64e images (libtest and testprog)
 # without executing them, and compare the enumerated binds with
-# `dyld_info -fixups`. testarm64e runs natively, so this works on any
+# `dyld_info -fixups`, including the signing details (key, diversity, address
+# diversity) of arm64e auth-binds. testarm64e runs natively, so this works on any
 # macOS host. arm64 is the control: it must always pass.
 PARSE_ARCHS = arm64 arm64e
 
@@ -168,7 +169,7 @@ parse_arm64e_tests: testarm64e$(EXEEXT)
 	  $(CC) $(CFLAGS_WARNING) -arch $$arch -o testprog_$$arch -I.. testprog.c testlazybinding.c ../plthook_osx.c libtest_$$arch.so -ldl; \
 	  for img in libtest_$$arch.so testprog_$$arch; do \
 	    xcrun dyld_info -fixups $$img; \
-	    xcrun dyld_info -fixups $$img | awk '$$4 ~ /bind/ { print $$3, $$5 }' > $$img.binds; \
+	    xcrun dyld_info -fixups $$img | awk '$$4 ~ /bind/ { print $$3, $$5, $$6, $$7, $$8 }' > $$img.binds; \
 	    ./testarm64e$(EXEEXT) $$img $$img.binds; \
 	  done; \
 	done
