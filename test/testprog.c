@@ -477,10 +477,26 @@ typedef float (*strtof_t)(const char *, char **);
 typedef long double (*strtold_t)(const char *, char **);
 typedef long (*atol_t)(const char *);
 
-static atof_t __ptrauth(ptrauth_key_asia, 0, 0) volatile ptrauth_ia_noaddr = atof;
-static strtof_t __ptrauth(ptrauth_key_asib, 1, 0x1234) volatile ptrauth_ib = strtof;
-static strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da = strtold;
-static atol_t __ptrauth(ptrauth_key_asdb, 1, 0x9abc) volatile ptrauth_db = atol;
+/* ASan instruments global variables and registers their addresses at
+   startup; these signed pointers need no bounds checking, so keep them out
+   of it. (macos-15 with Xcode 26.3 aborted during that registration with
+   "AddrIsInMem(g->beg)"; this also tells whether these globals caused it.) */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define PTRAUTH_TEST_GLOBAL __attribute__((no_sanitize("address")))
+#endif
+#endif
+#if !defined(PTRAUTH_TEST_GLOBAL) && defined(__SANITIZE_ADDRESS__)
+#define PTRAUTH_TEST_GLOBAL __attribute__((no_sanitize("address")))
+#endif
+#ifndef PTRAUTH_TEST_GLOBAL
+#define PTRAUTH_TEST_GLOBAL
+#endif
+
+static PTRAUTH_TEST_GLOBAL atof_t __ptrauth(ptrauth_key_asia, 0, 0) volatile ptrauth_ia_noaddr = atof;
+static PTRAUTH_TEST_GLOBAL strtof_t __ptrauth(ptrauth_key_asib, 1, 0x1234) volatile ptrauth_ib = strtof;
+static PTRAUTH_TEST_GLOBAL strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da = strtold;
+static PTRAUTH_TEST_GLOBAL atol_t __ptrauth(ptrauth_key_asdb, 1, 0x9abc) volatile ptrauth_db = atol;
 
 static atof_t orig_atof;
 static strtof_t orig_strtof;
