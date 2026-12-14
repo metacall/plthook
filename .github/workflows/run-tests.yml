@@ -207,15 +207,6 @@ jobs:
         os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
         optimization: ["", "-O3"]
         sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
-        # Sanitizers only on macos-26, to keep the number of jobs low
-        # (macOS runners, arm64 ones especially, are often short of capacity).
-        exclude:
-          - os: macos-15-intel
-            sanitize: "-g -fsanitize=address -fsanitize=undefined"
-          - os: macos-15
-            sanitize: "-g -fsanitize=address -fsanitize=undefined"
-          - os: macos-26-intel
-            sanitize: "-g -fsanitize=address -fsanitize=undefined"
     runs-on: ${{ matrix.os }}
     defaults:
       run:
