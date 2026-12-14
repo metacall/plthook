@@ -320,6 +320,11 @@ static void hook_function_calls_in_library(enum open_mode open_mode)
 
 #if defined(__APPLE__) && defined(__arm64e__)
 #include <ptrauth.h>
+#include <signal.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
 
 /* arm64e: a plain __got slot (a data import such as ___stderrp) holds a raw
    pointer that is used without authentication. plthook_replace must write a
@@ -379,6 +384,87 @@ static void test_plain_got_slot_arm64e(void)
         exit(1);
     }
 }
+
+#define PAC_FAULT_EXIT_CODE 77
+
+static void pac_fault_handler(int sig)
+{
+    (void)sig;
+    _exit(PAC_FAULT_EXIT_CODE);
+}
+
+/* Negative control: every other arm64e check only means something if this
+   process really authenticates __auth_got slots, since otherwise a broken
+   signer passes too. In a child process, write an unsigned pointer into the
+   __auth_got slot of strtod_cdecl and call through it: the call must fault.
+   If it returns, pointer authentication is not enforced. The child installs
+   its own fault handler because ASan would otherwise report the fault and
+   exit with 1; macOS may also kill it outright, so any signal counts too. */
+static void test_pac_enforced_arm64e(void)
+{
+    plthook_t *plthook;
+    plthook_entry_t entry;
+    unsigned int pos = 0;
+    void **slot = NULL;
+    int auth = 0;
+    pid_t pid;
+    int status;
+
+    CHK_PH(plthook_open(&plthook, NULL));
+    while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
+        if (strcmp(entry.name, "_strtod_cdecl") == 0) {
+            slot = entry.addr;
+            auth = entry.auth;
+            break;
+        }
+    }
+    plthook_close(plthook);
+    if (slot == NULL || !auth) {
+        fprintf(stderr, "_strtod_cdecl is expected in a signed __auth_got slot\n");
+        exit(1);
+    }
+
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    if (pid == -1) {
+        perror("fork");
+        exit(1);
+    }
+    if (pid == 0) {
+        size_t page_size = (size_t)sysconf(_SC_PAGESIZE);
+        void *base = (void *)((uintptr_t)slot & ~(uintptr_t)(page_size - 1));
+        struct sigaction sa;
+        volatile double result;
+
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = pac_fault_handler;
+        sigaction(SIGSEGV, &sa, NULL);
+        sigaction(SIGBUS, &sa, NULL);
+        sigaction(SIGILL, &sa, NULL);
+        sigaction(SIGTRAP, &sa, NULL);
+        if (mprotect(base, page_size, PROT_READ | PROT_WRITE) != 0) {
+            _exit(2);
+        }
+        *slot = ptrauth_strip(*slot, ptrauth_key_asia);
+        result = strtod_cdecl("3.7", NULL);
+        (void)result;
+        _exit(0);
+    }
+    if (waitpid(pid, &status, 0) != pid) {
+        perror("waitpid");
+        exit(1);
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        fprintf(stderr, "pointer authentication is not enforced: a call through an unsigned "
+                        "__auth_got slot did not fault, so the arm64e results cannot be trusted\n");
+        exit(1);
+    }
+    if (!WIFSIGNALED(status) && !(WIFEXITED(status) && WEXITSTATUS(status) == PAC_FAULT_EXIT_CODE)) {
+        fprintf(stderr, "pointer authentication check: unexpected child status 0x%x\n", status);
+        exit(1);
+    }
+}
 #endif
 
 int main(int argc, char **argv)
@@ -411,6 +497,7 @@ int main(int argc, char **argv)
 #endif
 
 #if defined(__APPLE__) && defined(__arm64e__)
+    test_pac_enforced_arm64e();
     test_plain_got_slot_arm64e();
 #endif
     hook_function_calls_in_executable(open_mode);
