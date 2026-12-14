@@ -318,6 +318,69 @@ static void hook_function_calls_in_library(enum open_mode open_mode)
     plthook_close(plthook);
 }
 
+#if defined(__APPLE__) && defined(__arm64e__)
+#include <ptrauth.h>
+
+/* arm64e: a plain __got slot (a data import such as ___stderrp) holds a raw
+   pointer that is used without authentication. plthook_replace must write a
+   raw pointer there even when it is handed a signed function pointer, and
+   must hand back the raw original. */
+static void test_plain_got_slot_arm64e(void)
+{
+    plthook_t *plthook;
+    plthook_entry_t entry;
+    unsigned int pos = 0;
+    void **slot = NULL;
+    void *orig, *old = NULL, *written;
+    union {
+        void (*fp)(const char *);
+        void *ptr;
+    } cast = { &show_usage };
+    void *signed_fp = cast.ptr; /* C function pointers are signed on arm64e */
+    void *raw_fp = ptrauth_strip(signed_fp, ptrauth_key_function_pointer);
+
+    CHK_PH(plthook_open(&plthook, NULL));
+    while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
+        if (strcmp(entry.name, "___stderrp") == 0) {
+            slot = entry.addr;
+            break;
+        }
+    }
+    if (slot == NULL) {
+        fprintf(stderr, "___stderrp is not enumerated by plthook_enum_entry\n");
+        exit(1);
+    }
+    if (entry.auth) {
+        fprintf(stderr, "___stderrp is expected in a plain __got slot, not a signed one\n");
+        exit(1);
+    }
+    if (raw_fp == signed_fp) {
+        fprintf(stderr, "show_usage is not a signed function pointer, the check below is meaningless\n");
+        exit(1);
+    }
+    orig = *slot;
+
+    /* Nothing may use stderr until the slot is restored. */
+    CHK_PH(plthook_replace(plthook, "__stderrp", signed_fp, &old));
+    written = *slot;
+    CHK_PH(plthook_replace(plthook, "__stderrp", orig, NULL));
+    plthook_close(plthook);
+
+    if (old != orig) {
+        fprintf(stderr, "plain __got: oldfunc %p, expected the raw original %p\n", old, orig);
+        exit(1);
+    }
+    if (written != raw_fp) {
+        fprintf(stderr, "plain __got: wrote %p, expected the stripped pointer %p (signed %p)\n", written, raw_fp, signed_fp);
+        exit(1);
+    }
+    if (*slot != orig) {
+        fprintf(stderr, "plain __got: slot not restored, %p != %p\n", *slot, orig);
+        exit(1);
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     double expected_result = strtod("3.7", NULL);
@@ -347,6 +410,9 @@ int main(int argc, char **argv)
     strtod_export_by_ordinal("3.7", NULL);
 #endif
 
+#if defined(__APPLE__) && defined(__arm64e__)
+    test_plain_got_slot_arm64e();
+#endif
     hook_function_calls_in_executable(open_mode);
     hook_function_calls_in_library(open_mode);
 

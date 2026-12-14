@@ -139,17 +139,24 @@ relro_pie_tests:
 # __auth_got, whose slots hold signed pointers. testprog both enumerates the
 # imports and calls through the hooked slots, so this covers parsing the
 # arm64e chains and writing correctly signed replacements.
-# macOS kills third-party arm64e processes at exec unless the
-# -arm64e_preview_abi boot-arg is set, so this is skipped where it cannot run
-# (e.g. GitHub-hosted runners). parse_arm64e_tests covers the parser there.
+# macOS only runs third-party arm64e binaries built with ptrauth ABI version
+# 1 (`otool -hv` shows USR01), which the Xcode 26 toolchain produces; ABI
+# version 0 (USR00, older toolchains) is killed at exec unless the
+# -arm64e_preview_abi boot-arg is set. Where the probe cannot run this is
+# skipped, or fails with ARM64E_REQUIRED=1 (used by CI, so the test cannot
+# silently stop running). parse_arm64e_tests covers the parser everywhere.
 arm64e_tests:
 	@echo ------------ check arm64e ------------
 	@echo 'int main(void) { return 0; }' > arm64e_probe.c
 	$(CC) -arch arm64e -o arm64e_probe arm64e_probe.c
+	otool -hv arm64e_probe
 	@if ./arm64e_probe; then \
 	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e"; \
+	elif [ -n "$(ARM64E_REQUIRED)" ]; then \
+	  echo "error: this machine cannot execute arm64e binaries (needs ptrauth ABI USR01 from the Xcode 26 toolchain, or the -arm64e_preview_abi boot-arg)"; \
+	  exit 1; \
 	else \
-	  echo "skip: this machine cannot execute arm64e binaries (requires the -arm64e_preview_abi boot-arg)"; \
+	  echo "skip: this machine cannot execute arm64e binaries (needs ptrauth ABI USR01 from the Xcode 26 toolchain, or the -arm64e_preview_abi boot-arg)"; \
 	fi
 
 # Run the Mach-O parser on arm64 and arm64e images (libtest and testprog)
