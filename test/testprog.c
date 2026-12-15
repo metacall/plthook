@@ -592,9 +592,10 @@ int main(int argc, char **argv)
     double expected_result = strtod("3.7", NULL);
     enum open_mode open_mode;
 
-    /* stdout is a pipe under make: line-buffer it, so its lines stay in
-       order with stderr and are not lost if the test crashes */
-    setvbuf(stdout, NULL, _IOLBF, 0);
+    /* stdout is a pipe under make: make it unbuffered, so its lines stay in
+       order with stderr and are not lost if the test crashes (_IOLBF needs a
+       buffer size on Windows, where a size of 0 aborts the program) */
+    setvbuf(stdout, NULL, _IONBF, 0);
 
     if (argc != 2) {
         show_usage(argv[0]);
