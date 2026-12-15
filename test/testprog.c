@@ -487,36 +487,10 @@ typedef float (*strtof_t)(const char *, char **);
 typedef long double (*strtold_t)(const char *, char **);
 typedef long (*atol_t)(const char *);
 
-/* ASan instruments global variables and registers their addresses at
-   startup; these signed pointers need no bounds checking, so keep them out
-   of it. (macos-15 with Xcode 26.3 aborted during that registration with
-   "AddrIsInMem(g->beg)"; this also tells whether these globals caused it.) */
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define PTRAUTH_TEST_GLOBAL __attribute__((no_sanitize("address")))
-#endif
-#endif
-#if !defined(PTRAUTH_TEST_GLOBAL) && defined(__SANITIZE_ADDRESS__)
-#define PTRAUTH_TEST_GLOBAL __attribute__((no_sanitize("address")))
-#endif
-#ifndef PTRAUTH_TEST_GLOBAL
-#define PTRAUTH_TEST_GLOBAL
-#endif
-
-static PTRAUTH_TEST_GLOBAL atof_t __ptrauth(ptrauth_key_asia, 0, 0) volatile ptrauth_ia_noaddr = atof;
-static PTRAUTH_TEST_GLOBAL strtof_t __ptrauth(ptrauth_key_asia, 1, 0x1234) volatile ptrauth_ia_addr = strtof;
-static PTRAUTH_TEST_GLOBAL strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da_noaddr = strtold;
-static PTRAUTH_TEST_GLOBAL atol_t __ptrauth(ptrauth_key_asda, 1, 0x9abc) volatile ptrauth_da_addr = atol;
-
-/* Progress on stderr (unbuffered), so the last line before a crash names
-   the arm64e step that crashed. */
-#define ARM64E_STEP(...) do { \
-    fprintf(stderr, "arm64e: " __VA_ARGS__); \
-    fputc('\n', stderr); \
-} while (0)
-
-/* A function pointer's bits as a void *, for %p (a cast is not ISO C). */
-#define FP_BITS(fp) (((union { __typeof__(fp) f; void *p; }){ (fp) }).p)
+static atof_t __ptrauth(ptrauth_key_asia, 0, 0) volatile ptrauth_ia_noaddr = atof;
+static strtof_t __ptrauth(ptrauth_key_asia, 1, 0x1234) volatile ptrauth_ia_addr = strtof;
+static strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da_noaddr = strtold;
+static atol_t __ptrauth(ptrauth_key_asda, 1, 0x9abc) volatile ptrauth_da_addr = atol;
 
 static atof_t orig_atof;
 static strtof_t orig_strtof;
@@ -530,82 +504,26 @@ static int hooked_atol;
 static double hook_atof(const char *s)
 {
     hooked_atof = 1;
-    /* TEMPORARY diagnostic: reached the hook, calling the original */
-    ARM64E_STEP("  in hook_atof, calling orig_atof %p", FP_BITS(orig_atof));
     return orig_atof(s);
 }
 
 static float hook_strtof(const char *s, char **e)
 {
     hooked_strtof = 1;
-    /* TEMPORARY diagnostic: reached the hook, calling the original */
-    ARM64E_STEP("  in hook_strtof, calling orig_strtof %p", FP_BITS(orig_strtof));
     return orig_strtof(s, e);
 }
 
 static long double hook_strtold(const char *s, char **e)
 {
     hooked_strtold = 1;
-    /* TEMPORARY diagnostic: reached the hook, calling the original */
-    ARM64E_STEP("  in hook_strtold, calling orig_strtold %p", FP_BITS(orig_strtold));
     return orig_strtold(s, e);
 }
 
 static long hook_atol(const char *s)
 {
     hooked_atol = 1;
-    /* TEMPORARY diagnostic: reached the hook, calling the original */
-    ARM64E_STEP("  in hook_atol, calling orig_atol %p", FP_BITS(orig_atol));
     return orig_atol(s);
 }
-
-/* Print the slot plthook_replace will write for `name` and how it is
-   signed, and whether it is the global `var` the test calls through. */
-static void show_signed_slot(plthook_t *plthook, const char *name, uintptr_t var)
-{
-    plthook_entry_t entry;
-    unsigned int pos = 0;
-
-    while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
-        if (strcmp(entry.name, name) == 0) {
-            ARM64E_STEP("%s slot %p (global %p%s) auth=%d key=%u div=0x%04x ad=%d", name,
-                        (void *)entry.addr, (void *)var,
-                        (uintptr_t)entry.addr == var ? "" : ", MISMATCH",
-                        entry.auth, (unsigned int)entry.key, (unsigned int)entry.diversity,
-                        entry.addr_div != 0);
-        }
-    }
-}
-
-/* Raw 64-bit contents of a __ptrauth-qualified global, read without
-   authentication: the signed pointer, or an unprocessed chained fixup. */
-#define SHOW_RAW(var, when) \
-    ARM64E_STEP("  %-18s raw 0x%016llx (%s)", #var, \
-                (unsigned long long)(uintptr_t)*(void *volatile *)(uintptr_t)&(var), when)
-
-#define SHOW_RAW_ALL(when) do { \
-    SHOW_RAW(ptrauth_ia_noaddr, when); \
-    SHOW_RAW(ptrauth_ia_addr, when); \
-    SHOW_RAW(ptrauth_da_noaddr, when); \
-    SHOW_RAW(ptrauth_da_addr, when); \
-} while (0)
-
-/* TEMPORARY diagnostic: the value dyld left in a __ptrauth global next to
-   the same pointer signed here, in userland, with the global's schema (the
-   way plthook signs it). A difference means userland signing with that key
-   does not produce what the system and the compiler expect. */
-#define SHOW_SIGNATURE(var, key, addrdiv, disc) do { \
-    void *stored__ = *(void *volatile *)(uintptr_t)&(var); \
-    void *raw__ = ptrauth_strip(stored__, key); \
-    uintptr_t disc__ = (addrdiv) \
-        ? ptrauth_blend_discriminator((void *)(uintptr_t)&(var), disc) \
-        : (uintptr_t)(disc); \
-    void *mine__ = ptrauth_sign_unauthenticated(raw__, key, disc__); \
-    ARM64E_STEP("  %-18s dyld 0x%016llx, signed here 0x%016llx (%s)", #var, \
-                (unsigned long long)(uintptr_t)stored__, \
-                (unsigned long long)(uintptr_t)mine__, \
-                stored__ == mine__ ? "same" : "DIFFERENT"); \
-} while (0)
 
 /* Authenticate a DA-signed slot with its schema and return the pointer
    signed as a plain function pointer (IA, 0), ready to call. A wrong
@@ -630,37 +548,21 @@ static void test_ptrauth_schemas_arm64e(void)
     plthook_t *plthook;
 
     CHK_PH(plthook_open(&plthook, NULL));
-    show_signed_slot(plthook, "_atof", (uintptr_t)&ptrauth_ia_noaddr);
-    show_signed_slot(plthook, "_strtof", (uintptr_t)&ptrauth_ia_addr);
-    show_signed_slot(plthook, "_strtold", (uintptr_t)&ptrauth_da_noaddr);
-    show_signed_slot(plthook, "_atol", (uintptr_t)&ptrauth_da_addr);
-    SHOW_RAW_ALL("before plthook_replace");
-    SHOW_SIGNATURE(ptrauth_ia_noaddr, ptrauth_key_asia, 0, 0);
-    SHOW_SIGNATURE(ptrauth_ia_addr, ptrauth_key_asia, 1, 0x1234);
-    SHOW_SIGNATURE(ptrauth_da_noaddr, ptrauth_key_asda, 0, 0x5678);
-    SHOW_SIGNATURE(ptrauth_da_addr, ptrauth_key_asda, 1, 0x9abc);
     REPLACE_SIGNED("atof", hook_atof, orig_atof);         /* IA, no address diversity */
     REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IA, address diversity, 0x1234 */
     REPLACE_SIGNED("strtold", hook_strtold, orig_strtold); /* DA, no address diversity, 0x5678 */
     REPLACE_SIGNED("atol", hook_atol, orig_atol);         /* DA, address diversity, 0x9abc */
-    SHOW_RAW_ALL("after plthook_replace");
     plthook_close(plthook);
 
     /* Each call authenticates its slot with that slot's schema (a wrong
        signature faults), runs the hook, and calls the original through
        oldfunc. The DA slots are authenticated explicitly, see above. */
-    SHOW_RAW(ptrauth_ia_noaddr, "before the call");
-    ARM64E_STEP("call through IA, no address diversity");
     if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof) {
         goto error;
     }
-    SHOW_RAW(ptrauth_ia_addr, "before the call");
-    ARM64E_STEP("call through IA, address diversity, 0x1234");
     if (ptrauth_ia_addr("2.5", NULL) != 2.5f || !hooked_strtof) {
         goto error;
     }
-    SHOW_RAW(ptrauth_da_noaddr, "before the call");
-    ARM64E_STEP("call through DA, no address diversity, 0x5678");
     {
         union { void *p; strtold_t f; } fn = {
             auth_da_slot((void *volatile *)(uintptr_t)&ptrauth_da_noaddr, 0, 0x5678)
@@ -669,8 +571,6 @@ static void test_ptrauth_schemas_arm64e(void)
             goto error;
         }
     }
-    SHOW_RAW(ptrauth_da_addr, "before the call");
-    ARM64E_STEP("call through DA, address diversity, 0x9abc");
     {
         union { void *p; atol_t f; } fn = {
             auth_da_slot((void *volatile *)(uintptr_t)&ptrauth_da_addr, 1, 0x9abc)
@@ -695,11 +595,6 @@ int main(int argc, char **argv)
     /* stdout is a pipe under make: line-buffer it, so its lines stay in
        order with stderr and are not lost if the test crashes */
     setvbuf(stdout, NULL, _IOLBF, 0);
-#if defined(__APPLE__) && defined(__arm64e__)
-    /* TEMPORARY diagnostic: the __ptrauth globals as dyld left them, before
-       any test runs (raw on-disk fixups here mean dyld never bound them) */
-    SHOW_RAW_ALL("start of main");
-#endif
 
     if (argc != 2) {
         show_usage(argv[0]);
@@ -726,15 +621,9 @@ int main(int argc, char **argv)
 #endif
 
 #if defined(__APPLE__) && defined(__arm64e__)
-    ARM64E_STEP("check that pointer authentication is enforced");
     test_pac_enforced_arm64e();
-    SHOW_RAW_ALL("after the pointer authentication check");
-    ARM64E_STEP("plain __got slot");
     test_plain_got_slot_arm64e();
-    SHOW_RAW_ALL("after the plain __got slot test");
-    ARM64E_STEP("signing schemas");
     test_ptrauth_schemas_arm64e();
-    ARM64E_STEP("hooking strtod_cdecl and strtod");
 #endif
     hook_function_calls_in_executable(open_mode);
     hook_function_calls_in_library(open_mode);

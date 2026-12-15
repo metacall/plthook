@@ -48,158 +48,155 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # TEMPORARY: every job except the Apple Silicon macOS ones is commented
-  # out (lines prefixed with "# TEMP-DISABLED ") to get arm64e results
-  # without competing for runners. Restore by removing that prefix.
-# TEMP-DISABLED   tests_on_ubuntu:
-# TEMP-DISABLED     name: Tests on Ubuntu (x86_64 and i686)
-# TEMP-DISABLED     if: github.event.inputs.tests_on_ubuntu == 'true' || github.event.inputs.tests_on_ubuntu == ''
-# TEMP-DISABLED     strategy:
-# TEMP-DISABLED       fail-fast: false
-# TEMP-DISABLED       matrix:
-# TEMP-DISABLED         optimization: ["", "-O3"]
-# TEMP-DISABLED         sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
-# TEMP-DISABLED         compiler: ["gcc", "clang"]
-# TEMP-DISABLED     runs-on: ubuntu-latest
-# TEMP-DISABLED     defaults:
-# TEMP-DISABLED       run:
-# TEMP-DISABLED         working-directory: test
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED     - uses: actions/checkout@v4
-# TEMP-DISABLED     - name: Install packages
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         sudo apt update
-# TEMP-DISABLED         sudo apt install -y gcc-multilib libc6-dbg valgrind clang
-# TEMP-DISABLED         sudo dpkg --add-architecture i386
-# TEMP-DISABLED         sudo apt update
-# TEMP-DISABLED         sudo apt install -y libc6-dbg:i386 libgcc-s1:i386
-# TEMP-DISABLED     - name: set OPT_CLFAGS
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         echo CC="${{ matrix.compiler }}" >> $GITHUB_ENV
-# TEMP-DISABLED         echo OPT_CFLAGS="${{ matrix.optimization }} ${{ matrix.sanitize }}" >> $GITHUB_ENV
-# TEMP-DISABLED     - name: x86_64
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests
-# TEMP-DISABLED     - name: i686
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_m32_tests
-# TEMP-DISABLED     - name: x86_64 on valgrind
-# TEMP-DISABLED       if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests_on_valgrind
-# TEMP-DISABLED     - name: uclibc x86_64
-# TEMP-DISABLED       if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         ./uclibc-test.sh x86_64
-# TEMP-DISABLED     - name: uclibc i686
-# TEMP-DISABLED       if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         ./uclibc-test.sh i686
+  tests_on_ubuntu:
+    name: Tests on Ubuntu (x86_64 and i686)
+    if: github.event.inputs.tests_on_ubuntu == 'true' || github.event.inputs.tests_on_ubuntu == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        optimization: ["", "-O3"]
+        sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
+        compiler: ["gcc", "clang"]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: test
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install packages
+      run: |
+        sudo apt update
+        sudo apt install -y gcc-multilib libc6-dbg valgrind clang
+        sudo dpkg --add-architecture i386
+        sudo apt update
+        sudo apt install -y libc6-dbg:i386 libgcc-s1:i386
+    - name: set OPT_CLFAGS
+      run: |
+        echo CC="${{ matrix.compiler }}" >> $GITHUB_ENV
+        echo OPT_CFLAGS="${{ matrix.optimization }} ${{ matrix.sanitize }}" >> $GITHUB_ENV
+    - name: x86_64
+      run: |
+        make relro_pie_tests
+    - name: i686
+      run: |
+        make relro_pie_m32_tests
+    - name: x86_64 on valgrind
+      if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
+      run: |
+        make relro_pie_tests_on_valgrind
+    - name: uclibc x86_64
+      if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
+      run: |
+        ./uclibc-test.sh x86_64
+    - name: uclibc i686
+      if: ${{ matrix.sanitize == '' }} # Run without sanitizers only
+      run: |
+        ./uclibc-test.sh i686
 
-# TEMP-DISABLED   tests_on_ubuntu_tsan_fork:
-# TEMP-DISABLED     name: Tests on Ubuntu TSan Fork
-# TEMP-DISABLED     if: github.event.inputs.tests_on_ubuntu_tsan_fork == 'true' || github.event.inputs.tests_on_ubuntu_tsan_fork == ''
-# TEMP-DISABLED     runs-on: ubuntu-latest
-# TEMP-DISABLED     defaults:
-# TEMP-DISABLED       run:
-# TEMP-DISABLED         working-directory: test
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED       - uses: actions/checkout@v4
-# TEMP-DISABLED       - name: Install toolchain
-# TEMP-DISABLED         run: |
-# TEMP-DISABLED           sudo apt update
-# TEMP-DISABLED           sudo apt install -y clang binutils gcc
-# TEMP-DISABLED       - name: Run repro
-# TEMP-DISABLED         run: |
-# TEMP-DISABLED           set -exuo pipefail
+  tests_on_ubuntu_tsan_fork:
+    name: Tests on Ubuntu TSan Fork
+    if: github.event.inputs.tests_on_ubuntu_tsan_fork == 'true' || github.event.inputs.tests_on_ubuntu_tsan_fork == ''
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt update
+          sudo apt install -y clang binutils gcc
+      - name: Run repro
+        run: |
+          set -exuo pipefail
 
-# TEMP-DISABLED           echo "gcc + asan"
-# TEMP-DISABLED           gcc -g -fsanitize=address -o testfork_gcc_asan testfork.c ../plthook_elf.c -ldl
-# TEMP-DISABLED           readelf -r testfork_gcc_asan | grep -i fork
-# TEMP-DISABLED           nm -D testfork_gcc_asan | grep -i fork
-# TEMP-DISABLED           nm testfork_gcc_asan | grep -i fork
-# TEMP-DISABLED           objdump -d testfork_gcc_asan | grep -A5 -B5 -i fork
-# TEMP-DISABLED           ./testfork_gcc_asan
+          echo "gcc + asan"
+          gcc -g -fsanitize=address -o testfork_gcc_asan testfork.c ../plthook_elf.c -ldl
+          readelf -r testfork_gcc_asan | grep -i fork
+          nm -D testfork_gcc_asan | grep -i fork
+          nm testfork_gcc_asan | grep -i fork
+          objdump -d testfork_gcc_asan | grep -A5 -B5 -i fork
+          ./testfork_gcc_asan
 
-# TEMP-DISABLED           echo "gcc + tsan"
-# TEMP-DISABLED           gcc -g -fsanitize=thread -o testfork_gcc_tsan testfork.c ../plthook_elf.c -ldl
-# TEMP-DISABLED           readelf -r testfork_gcc_tsan | grep -i fork
-# TEMP-DISABLED           nm -D testfork_gcc_tsan | grep -i fork
-# TEMP-DISABLED           nm testfork_gcc_tsan | grep -i fork
-# TEMP-DISABLED           objdump -d testfork_gcc_tsan | grep -A5 -B5 -i fork
-# TEMP-DISABLED           ./testfork_gcc_tsan
+          echo "gcc + tsan"
+          gcc -g -fsanitize=thread -o testfork_gcc_tsan testfork.c ../plthook_elf.c -ldl
+          readelf -r testfork_gcc_tsan | grep -i fork
+          nm -D testfork_gcc_tsan | grep -i fork
+          nm testfork_gcc_tsan | grep -i fork
+          objdump -d testfork_gcc_tsan | grep -A5 -B5 -i fork
+          ./testfork_gcc_tsan
 
-# TEMP-DISABLED           echo "clang baseline"
-# TEMP-DISABLED           clang -g -o testfork_clang testfork.c ../plthook_elf.c -ldl
-# TEMP-DISABLED           readelf -r testfork_clang | grep -i fork
-# TEMP-DISABLED           ./testfork_clang
+          echo "clang baseline"
+          clang -g -o testfork_clang testfork.c ../plthook_elf.c -ldl
+          readelf -r testfork_clang | grep -i fork
+          ./testfork_clang
 
-# TEMP-DISABLED           echo "clang + asan"
-# TEMP-DISABLED           clang -g -fsanitize=address -o testfork_clang_asan testfork.c ../plthook_elf.c -ldl
-# TEMP-DISABLED           readelf -r testfork_clang_asan | grep -i fork
-# TEMP-DISABLED           ./testfork_clang_asan
+          echo "clang + asan"
+          clang -g -fsanitize=address -o testfork_clang_asan testfork.c ../plthook_elf.c -ldl
+          readelf -r testfork_clang_asan | grep -i fork
+          ./testfork_clang_asan
 
-# TEMP-DISABLED           echo "clang + tsan"
-# TEMP-DISABLED           clang -g -fsanitize=thread -o testfork_clang_tsan testfork.c ../plthook_elf.c -ldl
-# TEMP-DISABLED           readelf -r testfork_clang_tsan | grep -i fork
-# TEMP-DISABLED           nm -D testfork_clang_tsan | grep -i fork
-# TEMP-DISABLED           nm testfork_clang_tsan | grep -i fork
-# TEMP-DISABLED           objdump -d testfork_clang_tsan | grep -A5 -B5 -i fork
-# TEMP-DISABLED           ./testfork_clang_tsan || echo "fork with clang not implemented because it is compiled statically"
+          echo "clang + tsan"
+          clang -g -fsanitize=thread -o testfork_clang_tsan testfork.c ../plthook_elf.c -ldl
+          readelf -r testfork_clang_tsan | grep -i fork
+          nm -D testfork_clang_tsan | grep -i fork
+          nm testfork_clang_tsan | grep -i fork
+          objdump -d testfork_clang_tsan | grep -A5 -B5 -i fork
+          ./testfork_clang_tsan || echo "fork with clang not implemented because it is compiled statically"
 
-# TEMP-DISABLED   tests_on_qemu:
-# TEMP-DISABLED     name: Tests on Qemu (arm, armhf, arm64, ppc, ppc64le, riscv64, s390x and loongarch64)
-# TEMP-DISABLED     if: github.event.inputs.tests_on_qemu == 'true' || github.event.inputs.tests_on_qemu == ''
-# TEMP-DISABLED     strategy:
-# TEMP-DISABLED       fail-fast: false
-# TEMP-DISABLED       matrix:
-# TEMP-DISABLED         optimization: ["", "-O2", "-O3"]
-# TEMP-DISABLED         # TODO: Sanitizer fails in armhf and aarch64
-# TEMP-DISABLED         # sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
-# TEMP-DISABLED     runs-on: ubuntu-latest
-# TEMP-DISABLED     defaults:
-# TEMP-DISABLED       run:
-# TEMP-DISABLED         working-directory: test
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED     - uses: actions/checkout@v4
-# TEMP-DISABLED     - name: Install packages
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         sudo apt update
-# TEMP-DISABLED         sudo apt install -y qemu-user gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-powerpc-linux-gnu gcc-powerpc64le-linux-gnu gcc-riscv64-linux-gnu gcc-s390x-linux-gnu gcc-14-loongarch64-linux-gnu libc6-dev-armhf-cross libc6-dev-ppc64el-cross libc6-dev-powerpc-cross libc6-dev-armel-cross libc6-dev-arm64-cross libc6-dev-s390x-cross libc6-dev-loong64-cross
-# TEMP-DISABLED     - name: Set OPT_CLFAGS
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         echo OPT_CFLAGS="${{ matrix.optimization }}" >> $GITHUB_ENV
-# TEMP-DISABLED       # TODO: Sanitizer fails in armhf and aarch64
-# TEMP-DISABLED       # echo OPT_CFLAGS="${{ matrix.optimization }} ${{ matrix.sanitize }}" >> $GITHUB_ENV
-# TEMP-DISABLED     - name: arm-linux-gnueabi
-# TEMP-DISABLED       env:
-# TEMP-DISABLED         OPT_CFLAGS: "-latomic"
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=arm-linux-gnueabi
-# TEMP-DISABLED     - name: arm-linux-gnueabihf
-# TEMP-DISABLED       env:
-# TEMP-DISABLED         # TODO: detect_leaks=0 because it fails to create the ptrace thread
-# TEMP-DISABLED         LSAN_OPTIONS: "verbosity=1:log_threads=1:detect_leaks=0"
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=arm-linux-gnueabihf
-# TEMP-DISABLED     - name: aarch64-linux-gnu
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=aarch64-linux-gnu
-# TEMP-DISABLED     - name: powerpc-linux-gnu
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=powerpc-linux-gnu QEMU_ARCH=ppc
-# TEMP-DISABLED     - name: powerpc64le-linux-gnu
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=powerpc64le-linux-gnu QEMU_ARCH=ppc64le
-# TEMP-DISABLED     - name: riscv64-linux-gnu
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=riscv64-linux-gnu QEMU_ARCH=riscv64
-# TEMP-DISABLED     - name: s390x-linux-gnu
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=s390x-linux-gnu QEMU_ARCH=s390x
-# TEMP-DISABLED     - name: loongarch64-linux-gnu
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         make relro_pie_tests TARGET_PLATFORM=loongarch64-linux-gnu QEMU_ARCH=loongarch64 GCC_VERSION=14
+  tests_on_qemu:
+    name: Tests on Qemu (arm, armhf, arm64, ppc, ppc64le, riscv64, s390x and loongarch64)
+    if: github.event.inputs.tests_on_qemu == 'true' || github.event.inputs.tests_on_qemu == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        optimization: ["", "-O2", "-O3"]
+        # TODO: Sanitizer fails in armhf and aarch64
+        # sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: test
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install packages
+      run: |
+        sudo apt update
+        sudo apt install -y qemu-user gcc-arm-linux-gnueabi gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-powerpc-linux-gnu gcc-powerpc64le-linux-gnu gcc-riscv64-linux-gnu gcc-s390x-linux-gnu gcc-14-loongarch64-linux-gnu libc6-dev-armhf-cross libc6-dev-ppc64el-cross libc6-dev-powerpc-cross libc6-dev-armel-cross libc6-dev-arm64-cross libc6-dev-s390x-cross libc6-dev-loong64-cross
+    - name: Set OPT_CLFAGS
+      run: |
+        echo OPT_CFLAGS="${{ matrix.optimization }}" >> $GITHUB_ENV
+      # TODO: Sanitizer fails in armhf and aarch64
+      # echo OPT_CFLAGS="${{ matrix.optimization }} ${{ matrix.sanitize }}" >> $GITHUB_ENV
+    - name: arm-linux-gnueabi
+      env:
+        OPT_CFLAGS: "-latomic"
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=arm-linux-gnueabi
+    - name: arm-linux-gnueabihf
+      env:
+        # TODO: detect_leaks=0 because it fails to create the ptrace thread
+        LSAN_OPTIONS: "verbosity=1:log_threads=1:detect_leaks=0"
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=arm-linux-gnueabihf
+    - name: aarch64-linux-gnu
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=aarch64-linux-gnu
+    - name: powerpc-linux-gnu
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=powerpc-linux-gnu QEMU_ARCH=ppc
+    - name: powerpc64le-linux-gnu
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=powerpc64le-linux-gnu QEMU_ARCH=ppc64le
+    - name: riscv64-linux-gnu
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=riscv64-linux-gnu QEMU_ARCH=riscv64
+    - name: s390x-linux-gnu
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=s390x-linux-gnu QEMU_ARCH=s390x
+    - name: loongarch64-linux-gnu
+      run: |
+        make relro_pie_tests TARGET_PLATFORM=loongarch64-linux-gnu QEMU_ARCH=loongarch64 GCC_VERSION=14
 
   tests_on_macos:
     name: Tests on macOS
@@ -207,15 +204,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TEMP-DISABLED: only the job needed for the arm64e diagnosis for now
-        # (macos-26, sanitizers, no -O3), restore the full matrix:
-        # TEMP-DISABLED os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
-        # TEMP-DISABLED optimization: ["", "-O3"]
-        # TEMP-DISABLED sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
-        include:
-          - os: macos-26
-            optimization: ""
-            sanitize: "-g -fsanitize=address -fsanitize=undefined"
+        os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
+        optimization: ["", "-O3"]
+        sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -257,201 +248,182 @@ jobs:
         if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
         echo "DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}"
         cc --version
-        # TEMPORARY diagnostic: leave SIGTRAP (failed pointer authentication) to
-        # the system, so the crash report shows the original trap; ASan's
-        # handler traps again while reading the signed pc of the first one.
-        export ASAN_OPTIONS=handle_sigtrap=0
         make arm64e_tests ARM64E_REQUIRED=1
-    - name: Crash reports of the arm64e tests
-      # TEMPORARY diagnostic: the exception, brk code and symbolized backtrace
-      # of a crashed testprog (ReportCrash writes the report asynchronously).
-      if: ${{ failure() && !endsWith(matrix.os, '-intel') }}
+
+  tests_on_windows:
+    name: Tests on Windows (x86 and x64)
+    if: github.event.inputs.tests_on_windows == 'true' || github.event.inputs.tests_on_windows == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [2022, 2025]
+        architecture: [x86, x64]
+        options: [
+          { dll: "/LD /MD", exe: "/MD" },
+          { dll: "/LD /MD /O2", exe: "/MD /O2" },
+          { dll: "/LDd /MDd", exe: "/MDd" },
+          { dll: "/LDd /MDd /Z7 /fsanitize=address", exe: "/MDd /Z7 /fsanitize=address" }
+        ]
+    runs-on: windows-${{ matrix.os }}
+    defaults:
+      run:
+        shell: cmd
+        working-directory: test
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ilammy/msvc-dev-cmd@v1
+    - name: Test
       run: |
-        for i in $(seq 1 30); do
-          ls ~/Library/Logs/DiagnosticReports/testprog*.ips >/dev/null 2>&1 && break
-          sleep 2
-        done
-        ls -lt ~/Library/Logs/DiagnosticReports/ /Library/Logs/DiagnosticReports/ 2>/dev/null || true
-        for f in $(ls -t ~/Library/Logs/DiagnosticReports/testprog*.ips 2>/dev/null | head -2); do
-          echo "======== $f ========"
-          cat "$f"
-          echo
-        done
+        run-test.bat ${{ matrix.os }} ${{ matrix.architecture }} "${{ matrix.options.dll }}" "${{ matrix.options.exe }}"
 
-# TEMP-DISABLED   tests_on_windows:
-# TEMP-DISABLED     name: Tests on Windows (x86 and x64)
-# TEMP-DISABLED     if: github.event.inputs.tests_on_windows == 'true' || github.event.inputs.tests_on_windows == ''
-# TEMP-DISABLED     strategy:
-# TEMP-DISABLED       fail-fast: false
-# TEMP-DISABLED       matrix:
-# TEMP-DISABLED         os: [2022, 2025]
-# TEMP-DISABLED         architecture: [x86, x64]
-# TEMP-DISABLED         options: [
-# TEMP-DISABLED           { dll: "/LD /MD", exe: "/MD" },
-# TEMP-DISABLED           { dll: "/LD /MD /O2", exe: "/MD /O2" },
-# TEMP-DISABLED           { dll: "/LDd /MDd", exe: "/MDd" },
-# TEMP-DISABLED           { dll: "/LDd /MDd /Z7 /fsanitize=address", exe: "/MDd /Z7 /fsanitize=address" }
-# TEMP-DISABLED         ]
-# TEMP-DISABLED     runs-on: windows-${{ matrix.os }}
-# TEMP-DISABLED     defaults:
-# TEMP-DISABLED       run:
-# TEMP-DISABLED         shell: cmd
-# TEMP-DISABLED         working-directory: test
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED     - uses: actions/checkout@v4
-# TEMP-DISABLED     - uses: ilammy/msvc-dev-cmd@v1
-# TEMP-DISABLED     - name: Test
-# TEMP-DISABLED       run: |
-# TEMP-DISABLED         run-test.bat ${{ matrix.os }} ${{ matrix.architecture }} "${{ matrix.options.dll }}" "${{ matrix.options.exe }}"
+  tests_on_msys2:
+    name: Tests on Windows MSYS2
+    if: github.event.inputs.tests_on_msys2 == 'true' || github.event.inputs.tests_on_msys2 == ''
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sys: mingw64, env: x86_64 }
+          - { sys: mingw32, env: i686 }
+          - { sys: ucrt64,  env: ucrt-x86_64 }
+          - { sys: clang64, env: clang-x86_64 }
+          # TODO: https://github.com/msys2/setup-msys2/blob/6df6372aff24e336858c5d4fb306df20b87ea877/examples/cmake.yml#L22
+          # - { sys: clangarm64, runs-on: windows-11-arm }
 
-# TEMP-DISABLED   tests_on_msys2:
-# TEMP-DISABLED     name: Tests on Windows MSYS2
-# TEMP-DISABLED     if: github.event.inputs.tests_on_msys2 == 'true' || github.event.inputs.tests_on_msys2 == ''
-# TEMP-DISABLED     runs-on: windows-latest
-# TEMP-DISABLED     strategy:
-# TEMP-DISABLED       fail-fast: false
-# TEMP-DISABLED       matrix:
-# TEMP-DISABLED         include:
-# TEMP-DISABLED           - { sys: mingw64, env: x86_64 }
-# TEMP-DISABLED           - { sys: mingw32, env: i686 }
-# TEMP-DISABLED           - { sys: ucrt64,  env: ucrt-x86_64 }
-# TEMP-DISABLED           - { sys: clang64, env: clang-x86_64 }
-# TEMP-DISABLED           # TODO: https://github.com/msys2/setup-msys2/blob/6df6372aff24e336858c5d4fb306df20b87ea877/examples/cmake.yml#L22
-# TEMP-DISABLED           # - { sys: clangarm64, runs-on: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2.30.0
+        with:
+          msystem: ${{ matrix.sys }}
+          update: true
+          install: >
+            mingw-w64-${{ matrix.env }}-gcc
+            make
+      - name: Run Tests
+        shell: msys2 {0}
+        working-directory: test
+        run: |
+          make run_tests
 
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED       - uses: actions/checkout@v4
-# TEMP-DISABLED       - name: Setup MSYS2
-# TEMP-DISABLED         uses: msys2/setup-msys2@v2.30.0
-# TEMP-DISABLED         with:
-# TEMP-DISABLED           msystem: ${{ matrix.sys }}
-# TEMP-DISABLED           update: true
-# TEMP-DISABLED           install: >
-# TEMP-DISABLED             mingw-w64-${{ matrix.env }}-gcc
-# TEMP-DISABLED             make
-# TEMP-DISABLED       - name: Run Tests
-# TEMP-DISABLED         shell: msys2 {0}
-# TEMP-DISABLED         working-directory: test
-# TEMP-DISABLED         run: |
-# TEMP-DISABLED           make run_tests
+  tests_on_android:
+    name: Tests on Android
+    if: github.event.inputs.tests_on_android == 'true' || github.event.inputs.tests_on_android == ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-# TEMP-DISABLED   tests_on_android:
-# TEMP-DISABLED     name: Tests on Android
-# TEMP-DISABLED     if: github.event.inputs.tests_on_android == 'true' || github.event.inputs.tests_on_android == ''
-# TEMP-DISABLED     runs-on: ubuntu-latest
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED       - name: Check out the repository
-# TEMP-DISABLED         uses: actions/checkout@v4
-# TEMP-DISABLED         with:
-# TEMP-DISABLED           fetch-depth: 0
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-# TEMP-DISABLED       - name: Set up JDK
-# TEMP-DISABLED         uses: actions/setup-java@v4
-# TEMP-DISABLED         with:
-# TEMP-DISABLED           java-version: '17'
-# TEMP-DISABLED           distribution: 'temurin'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-# TEMP-DISABLED       - name: Setup Android SDK
-# TEMP-DISABLED         uses: android-actions/setup-android@v3
+      - name: Install Android NDK
+        env:
+          ANDROID_NDK_VERSION: "26.1.10909125"
+        run: |
+          sdkmanager "ndk;${ANDROID_NDK_VERSION}"
+          NDK_PATH="$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> $GITHUB_ENV
+          echo "ANDROID_NDK=$NDK_PATH" >> $GITHUB_ENV
+          echo "$NDK_PATH" >> $GITHUB_PATH
 
-# TEMP-DISABLED       - name: Install Android NDK
-# TEMP-DISABLED         env:
-# TEMP-DISABLED           ANDROID_NDK_VERSION: "26.1.10909125"
-# TEMP-DISABLED         run: |
-# TEMP-DISABLED           sdkmanager "ndk;${ANDROID_NDK_VERSION}"
-# TEMP-DISABLED           NDK_PATH="$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
-# TEMP-DISABLED           echo "ANDROID_NDK_HOME=$NDK_PATH" >> $GITHUB_ENV
-# TEMP-DISABLED           echo "ANDROID_NDK=$NDK_PATH" >> $GITHUB_ENV
-# TEMP-DISABLED           echo "$NDK_PATH" >> $GITHUB_PATH
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
-# TEMP-DISABLED       - name: Enable KVM
-# TEMP-DISABLED         run: |
-# TEMP-DISABLED           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-# TEMP-DISABLED           sudo udevadm control --reload-rules
-# TEMP-DISABLED           sudo udevadm trigger --name-match=kvm
+      - name: Build native tests with ndk-build
+        working-directory: ./test/android
+        run: |
+          "$ANDROID_NDK_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk
 
-# TEMP-DISABLED       - name: Build native tests with ndk-build
-# TEMP-DISABLED         working-directory: ./test/android
-# TEMP-DISABLED         run: |
-# TEMP-DISABLED           "$ANDROID_NDK_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk
+      - name: Run Tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim
+          script: ./test/android/run_tests.sh
 
-# TEMP-DISABLED       - name: Run Tests on Android Emulator
-# TEMP-DISABLED         uses: reactivecircus/android-emulator-runner@v2
-# TEMP-DISABLED         with:
-# TEMP-DISABLED           api-level: 34
-# TEMP-DISABLED           target: default
-# TEMP-DISABLED           arch: x86_64
-# TEMP-DISABLED           emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim
-# TEMP-DISABLED           script: ./test/android/run_tests.sh
+  tests_on_bsd:
+    name: Tests on FreeBSD and NetBSD
+    if: github.event.inputs.tests_on_bsd == 'true' || github.event.inputs.tests_on_bsd == ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { name: freebsd, version: '12.4' }
+          - { name: freebsd, version: '15.0' }
+          - { name: netbsd,  version: '10.1' }
+          # TODO:
+          # - { name: openbsd, version: '7.6' }
+          # - { name: openbsd, version: '7.2' }
+        architecture:
+          - x86-64
+          - arm64
+        optimization: ["", "-O2", "-O3"]
 
-# TEMP-DISABLED   tests_on_bsd:
-# TEMP-DISABLED     name: Tests on FreeBSD and NetBSD
-# TEMP-DISABLED     if: github.event.inputs.tests_on_bsd == 'true' || github.event.inputs.tests_on_bsd == ''
-# TEMP-DISABLED     runs-on: ubuntu-latest
-# TEMP-DISABLED     strategy:
-# TEMP-DISABLED       fail-fast: false
-# TEMP-DISABLED       matrix:
-# TEMP-DISABLED         os:
-# TEMP-DISABLED           - { name: freebsd, version: '12.4' }
-# TEMP-DISABLED           - { name: freebsd, version: '15.0' }
-# TEMP-DISABLED           - { name: netbsd,  version: '10.1' }
-# TEMP-DISABLED           # TODO:
-# TEMP-DISABLED           # - { name: openbsd, version: '7.6' }
-# TEMP-DISABLED           # - { name: openbsd, version: '7.2' }
-# TEMP-DISABLED         architecture:
-# TEMP-DISABLED           - x86-64
-# TEMP-DISABLED           - arm64
-# TEMP-DISABLED         optimization: ["", "-O2", "-O3"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test on BSD
+        uses: cross-platform-actions/action@v1.3.0
+        with:
+          operating_system: ${{ matrix.os.name }}
+          version: ${{ matrix.os.version }}
+          architecture: ${{ matrix.architecture }}
+          shell: sh
+          run: |
+            set -exuo pipefail
+            OS=$(uname -s)
 
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED       - uses: actions/checkout@v4
-# TEMP-DISABLED       - name: Test on BSD
-# TEMP-DISABLED         uses: cross-platform-actions/action@v1.3.0
-# TEMP-DISABLED         with:
-# TEMP-DISABLED           operating_system: ${{ matrix.os.name }}
-# TEMP-DISABLED           version: ${{ matrix.os.version }}
-# TEMP-DISABLED           architecture: ${{ matrix.architecture }}
-# TEMP-DISABLED           shell: sh
-# TEMP-DISABLED           run: |
-# TEMP-DISABLED             set -exuo pipefail
-# TEMP-DISABLED             OS=$(uname -s)
+            if [ "$OS" = "FreeBSD" ]; then
+              if ! pkg install -y gmake 2>/dev/null; then
+                fetch https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz
+                tar xzf make-4.4.1.tar.gz
+                cd make-4.4.1
+                ./configure
+                sh build.sh
+                sudo cp make /usr/local/bin/gmake
+                cd ..
+              fi
+            elif [ "$OS" = "NetBSD" ]; then
+              sudo pkgin -y install gmake
+            elif [ "$OS" = "OpenBSD" ]; then
+              sudo pkg_add -I gmake
+            fi
+            export OPT_CFLAGS="${{ matrix.optimization }}"
+            cd test && gmake relro_pie_tests
 
-# TEMP-DISABLED             if [ "$OS" = "FreeBSD" ]; then
-# TEMP-DISABLED               if ! pkg install -y gmake 2>/dev/null; then
-# TEMP-DISABLED                 fetch https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz
-# TEMP-DISABLED                 tar xzf make-4.4.1.tar.gz
-# TEMP-DISABLED                 cd make-4.4.1
-# TEMP-DISABLED                 ./configure
-# TEMP-DISABLED                 sh build.sh
-# TEMP-DISABLED                 sudo cp make /usr/local/bin/gmake
-# TEMP-DISABLED                 cd ..
-# TEMP-DISABLED               fi
-# TEMP-DISABLED             elif [ "$OS" = "NetBSD" ]; then
-# TEMP-DISABLED               sudo pkgin -y install gmake
-# TEMP-DISABLED             elif [ "$OS" = "OpenBSD" ]; then
-# TEMP-DISABLED               sudo pkg_add -I gmake
-# TEMP-DISABLED             fi
-# TEMP-DISABLED             export OPT_CFLAGS="${{ matrix.optimization }}"
-# TEMP-DISABLED             cd test && gmake relro_pie_tests
+  tests_on_haiku:
+    name: Tests on Haiku
+    if: github.event.inputs.tests_on_haiku == 'true' || github.event.inputs.tests_on_haiku == ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        optimization: ["", "-O2", "-O3"]
 
-# TEMP-DISABLED   tests_on_haiku:
-# TEMP-DISABLED     name: Tests on Haiku
-# TEMP-DISABLED     if: github.event.inputs.tests_on_haiku == 'true' || github.event.inputs.tests_on_haiku == ''
-# TEMP-DISABLED     runs-on: ubuntu-latest
-# TEMP-DISABLED     strategy:
-# TEMP-DISABLED       fail-fast: false
-# TEMP-DISABLED       matrix:
-# TEMP-DISABLED         optimization: ["", "-O2", "-O3"]
-
-# TEMP-DISABLED     steps:
-# TEMP-DISABLED       - uses: actions/checkout@v4
-# TEMP-DISABLED       - name: Test on Haiku
-# TEMP-DISABLED         uses: cross-platform-actions/action@v1.3.0
-# TEMP-DISABLED         with:
-# TEMP-DISABLED           operating_system: haiku
-# TEMP-DISABLED           version: r1beta5
-# TEMP-DISABLED           architecture: x86-64
-# TEMP-DISABLED           shell: sh
-# TEMP-DISABLED           run: |
-# TEMP-DISABLED             export OPT_CFLAGS="${{ matrix.optimization }}"
-# TEMP-DISABLED             cd test && make check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test on Haiku
+        uses: cross-platform-actions/action@v1.3.0
+        with:
+          operating_system: haiku
+          version: r1beta5
+          architecture: x86-64
+          shell: sh
+          run: |
+            export OPT_CFLAGS="${{ matrix.optimization }}"
+            cd test && make check

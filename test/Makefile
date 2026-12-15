@@ -151,13 +151,6 @@ arm64e_tests:
 	$(CC) -arch arm64e -o arm64e_probe arm64e_probe.c
 	otool -hv arm64e_probe
 	@if ./arm64e_probe; then \
-	  echo "------------ TEMPORARY diagnostic: the __ptrauth test globals in the arm64e testprog ------------" && \
-	  $(MAKE) clean libtest.$(SOEXT) testprog$(EXEEXT) "EXTRA_CFLAGS=-arch arm64e" && \
-	  { xcrun dyld_info -fixups testprog$(EXEEXT) | grep -E '/_(atof|strtof|strtold|atol) '; \
-	    xcrun dyld_info -fixup_chain_details testprog$(EXEEXT); true; } && \
-	  echo "------------ TEMPORARY diagnostic: pointer authentication in test_ptrauth_schemas_arm64e ------------" && \
-	  { otool -tvV testprog$(EXEEXT) | awk '/^_test_ptrauth_schemas_arm64e:/ { p = 1; next } p && /^_.*:$$/ { exit } p' | \
-	    grep -E 'aut|pac|blra|braa|brk|xpac|0x1234|0x5678|0x9abc|testprog\.c'; true; } && \
 	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e" && \
 	  echo "------------ check arm64e with libtest in DYLD_CHAINED_PTR_ARM64E (1) ------------" && \
 	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e" "LIBTEST_CFLAGS=$(ARM64E_FMT1_CFLAGS)" && \
