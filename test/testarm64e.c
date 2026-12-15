@@ -271,6 +271,10 @@ int main(int argc, char **argv)
     int failed = 0;
     unsigned int format_from = 0, format_to = 0;
 
+    /* stdout is a pipe in CI: line-buffer it, so the entry lines stay in
+       order with the errors on stderr and are not lost if this crashes */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     if (argc != 3 && argc != 4) {
         fprintf(stderr, "usage: %s <image> <expected> [<from>:<to>]\n", argv[0]);
         return 2;
@@ -287,8 +291,6 @@ int main(int argc, char **argv)
     }
 
     printf("%s: %s, %zu binds expected\n", argv[1], cpu_name(mh->cputype, mh->cpusubtype), num_expected);
-    /* keep the output in order with the errors written to stderr */
-    fflush(stdout);
 
     if (plthook_open_real(&plthook, 0, (const struct mach_header *)mh, argv[1]) != 0) {
         die("plthook_open_real(%s): %s", argv[1], plthook_error());

@@ -628,6 +628,15 @@ int main(int argc, char **argv)
     double expected_result = strtod("3.7", NULL);
     enum open_mode open_mode;
 
+    /* stdout is a pipe under make: line-buffer it, so its lines stay in
+       order with stderr and are not lost if the test crashes */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+#if defined(__APPLE__) && defined(__arm64e__)
+    /* TEMPORARY diagnostic: the __ptrauth globals as dyld left them, before
+       any test runs (raw on-disk fixups here mean dyld never bound them) */
+    SHOW_RAW_ALL("start of main");
+#endif
+
     if (argc != 2) {
         show_usage(argv[0]);
         exit(1);
@@ -655,8 +664,10 @@ int main(int argc, char **argv)
 #if defined(__APPLE__) && defined(__arm64e__)
     ARM64E_STEP("check that pointer authentication is enforced");
     test_pac_enforced_arm64e();
+    SHOW_RAW_ALL("after the pointer authentication check");
     ARM64E_STEP("plain __got slot");
     test_plain_got_slot_arm64e();
+    SHOW_RAW_ALL("after the plain __got slot test");
     ARM64E_STEP("signing schemas");
     test_ptrauth_schemas_arm64e();
     ARM64E_STEP("hooking strtod_cdecl and strtod");
