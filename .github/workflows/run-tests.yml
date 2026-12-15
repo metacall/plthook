@@ -240,6 +240,11 @@ jobs:
         make parse_arm64e_tests
     - name: Tests arm64e
       if: ${{ !endsWith(matrix.os, '-intel') }} # arm64e only runs on Apple Silicon
+      env:
+        # macOS 15 runs third-party arm64e programs without enforcing pointer
+        # authentication, so testprog skips the signing checks there; on macOS 26
+        # it is enforced, and testprog must fail if it is not.
+        ARM64E_REQUIRE_PAC: ${{ startsWith(matrix.os, 'macos-26') && '1' || '' }}
       run: |
         # Third-party arm64e binaries only run when built with ptrauth ABI
         # version 1 (otool -hv: USR01), which the Xcode 26 toolchain produces.

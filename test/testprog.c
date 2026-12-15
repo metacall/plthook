@@ -399,8 +399,11 @@ static void pac_fault_handler(int sig)
    __auth_got slot of strtod_cdecl and call through it: the call must fault.
    If it returns, pointer authentication is not enforced. The child installs
    its own fault handler because ASan would otherwise report the fault and
-   exit with 1; macOS may also kill it outright, so any signal counts too. */
-static void test_pac_enforced_arm64e(void)
+   exit with 1; macOS may also kill it outright, so any signal counts too.
+   Returns 1 if pointer authentication is enforced. macOS 15 runs third-party
+   arm64e programs without it, so returning 0 is only an error when the
+   environment variable ARM64E_REQUIRE_PAC is set (CI sets it on macOS 26). */
+static int test_pac_enforced_arm64e(void)
 {
     plthook_t *plthook;
     plthook_entry_t entry;
@@ -456,14 +459,22 @@ static void test_pac_enforced_arm64e(void)
         exit(1);
     }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-        fprintf(stderr, "pointer authentication is not enforced: a call through an unsigned "
-                        "__auth_got slot did not fault, so the arm64e results cannot be trusted\n");
-        exit(1);
+        const char *required = getenv("ARM64E_REQUIRE_PAC");
+
+        if (required != NULL && *required != '\0') {
+            fprintf(stderr, "pointer authentication is not enforced: a call through an unsigned "
+                            "__auth_got slot did not fault, so the arm64e results cannot be trusted\n");
+            exit(1);
+        }
+        fprintf(stderr, "note: pointer authentication is not enforced in this process, "
+                        "skipping the arm64e signing checks\n");
+        return 0;
     }
     if (!WIFSIGNALED(status) && !(WIFEXITED(status) && WEXITSTATUS(status) == PAC_FAULT_EXIT_CODE)) {
         fprintf(stderr, "pointer authentication check: unexpected child status 0x%x\n", status);
         exit(1);
     }
+    return 1;
 }
 
 /* Signed slots with the IA and DA keys, with and without address
@@ -622,8 +633,12 @@ int main(int argc, char **argv)
 #endif
 
 #if defined(__APPLE__) && defined(__arm64e__)
-    test_pac_enforced_arm64e();
-    test_plain_got_slot_arm64e();
+    if (test_pac_enforced_arm64e()) {
+        /* needs signed function pointers to tell a stripped write apart */
+        test_plain_got_slot_arm64e();
+    }
+    /* without pointer authentication this still checks that the slots are
+       found, replaced, called through and that the originals are returned */
     test_ptrauth_schemas_arm64e();
 #endif
     hook_function_calls_in_executable(open_mode);
