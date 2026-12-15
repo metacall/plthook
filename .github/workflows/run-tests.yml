@@ -207,11 +207,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TEMP-DISABLED: only Apple Silicon for now, restore the Intel runners:
+        # TEMP-DISABLED: only the job needed for the arm64e diagnosis for now
+        # (macos-26, sanitizers, no -O3), restore the full matrix:
         # TEMP-DISABLED os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
-        os: [macos-15, macos-26]
-        optimization: ["", "-O3"]
-        sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
+        # TEMP-DISABLED optimization: ["", "-O3"]
+        # TEMP-DISABLED sanitize: ["", "-g -fsanitize=address -fsanitize=undefined"]
+        include:
+          - os: macos-26
+            optimization: ""
+            sanitize: "-g -fsanitize=address -fsanitize=undefined"
     runs-on: ${{ matrix.os }}
     defaults:
       run:
