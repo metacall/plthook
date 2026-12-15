@@ -477,7 +477,11 @@ static void test_pac_enforced_arm64e(void)
    cannot carry fixups signed with them. The kernel's page-in linker
    (xnu osfmk/vm/vm_dyld_pager.c, signPointer) rejects them with "Invalid ptr
    auth key" and leaves the rest of that page's fixups unapplied, so the
-   compiler and linker never emit them in real binaries. */
+   compiler and linker never emit them in real binaries.
+   The DA slots are not called through directly either: a call through a
+   DA-qualified function pointer is miscompiled (Apple clang 21 emits blrab,
+   the IB key, which never matches a DA signature, so even dyld's own value
+   fails). auth_da_slot authenticates them explicitly instead. */
 typedef double (*atof_t)(const char *);
 typedef float (*strtof_t)(const char *, char **);
 typedef long double (*strtold_t)(const char *, char **);
@@ -603,6 +607,18 @@ static void show_signed_slot(plthook_t *plthook, const char *name, uintptr_t var
                 stored__ == mine__ ? "same" : "DIFFERENT"); \
 } while (0)
 
+/* Authenticate a DA-signed slot with its schema and return the pointer
+   signed as a plain function pointer (IA, 0), ready to call. A wrong
+   signature traps in the authentication or crashes the call. */
+static void *auth_da_slot(void *volatile *slot, int addr_div, uint16_t diversity)
+{
+    uintptr_t disc = addr_div
+        ? ptrauth_blend_discriminator((void *)(uintptr_t)slot, diversity)
+        : (uintptr_t)diversity;
+    void *raw = ptrauth_auth_data(*slot, ptrauth_key_asda, disc);
+    return ptrauth_sign_unauthenticated(raw, ptrauth_key_function_pointer, 0);
+}
+
 #define REPLACE_SIGNED(name, hook, orig) do { \
     union { __typeof__(&hook) fp; void *ptr; } h__ = { &hook }; \
     union { __typeof__(orig) *fpp; void **ptr; } o__ = { &orig }; \
@@ -632,7 +648,7 @@ static void test_ptrauth_schemas_arm64e(void)
 
     /* Each call authenticates its slot with that slot's schema (a wrong
        signature faults), runs the hook, and calls the original through
-       oldfunc. */
+       oldfunc. The DA slots are authenticated explicitly, see above. */
     SHOW_RAW(ptrauth_ia_noaddr, "before the call");
     ARM64E_STEP("call through IA, no address diversity");
     if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof) {
@@ -645,13 +661,23 @@ static void test_ptrauth_schemas_arm64e(void)
     }
     SHOW_RAW(ptrauth_da_noaddr, "before the call");
     ARM64E_STEP("call through DA, no address diversity, 0x5678");
-    if (ptrauth_da_noaddr("3.5", NULL) != 3.5L || !hooked_strtold) {
-        goto error;
+    {
+        union { void *p; strtold_t f; } fn = {
+            auth_da_slot((void *volatile *)(uintptr_t)&ptrauth_da_noaddr, 0, 0x5678)
+        };
+        if (fn.f("3.5", NULL) != 3.5L || !hooked_strtold) {
+            goto error;
+        }
     }
     SHOW_RAW(ptrauth_da_addr, "before the call");
     ARM64E_STEP("call through DA, address diversity, 0x9abc");
-    if (ptrauth_da_addr("42") != 42 || !hooked_atol) {
-        goto error;
+    {
+        union { void *p; atol_t f; } fn = {
+            auth_da_slot((void *volatile *)(uintptr_t)&ptrauth_da_addr, 1, 0x9abc)
+        };
+        if (fn.f("42") != 42 || !hooked_atol) {
+            goto error;
+        }
     }
     return;
 error:
