@@ -504,6 +504,16 @@ static PTRAUTH_TEST_GLOBAL strtof_t __ptrauth(ptrauth_key_asia, 1, 0x1234) volat
 static PTRAUTH_TEST_GLOBAL strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da_noaddr = strtold;
 static PTRAUTH_TEST_GLOBAL atol_t __ptrauth(ptrauth_key_asda, 1, 0x9abc) volatile ptrauth_da_addr = atol;
 
+/* Progress on stderr (unbuffered), so the last line before a crash names
+   the arm64e step that crashed. */
+#define ARM64E_STEP(...) do { \
+    fprintf(stderr, "arm64e: " __VA_ARGS__); \
+    fputc('\n', stderr); \
+} while (0)
+
+/* A function pointer's bits as a void *, for %p (a cast is not ISO C). */
+#define FP_BITS(fp) (((union { __typeof__(fp) f; void *p; }){ (fp) }).p)
+
 static atof_t orig_atof;
 static strtof_t orig_strtof;
 static strtold_t orig_strtold;
@@ -516,33 +526,34 @@ static int hooked_atol;
 static double hook_atof(const char *s)
 {
     hooked_atof = 1;
+    /* TEMPORARY diagnostic: reached the hook, calling the original */
+    ARM64E_STEP("  in hook_atof, calling orig_atof %p", FP_BITS(orig_atof));
     return orig_atof(s);
 }
 
 static float hook_strtof(const char *s, char **e)
 {
     hooked_strtof = 1;
+    /* TEMPORARY diagnostic: reached the hook, calling the original */
+    ARM64E_STEP("  in hook_strtof, calling orig_strtof %p", FP_BITS(orig_strtof));
     return orig_strtof(s, e);
 }
 
 static long double hook_strtold(const char *s, char **e)
 {
     hooked_strtold = 1;
+    /* TEMPORARY diagnostic: reached the hook, calling the original */
+    ARM64E_STEP("  in hook_strtold, calling orig_strtold %p", FP_BITS(orig_strtold));
     return orig_strtold(s, e);
 }
 
 static long hook_atol(const char *s)
 {
     hooked_atol = 1;
+    /* TEMPORARY diagnostic: reached the hook, calling the original */
+    ARM64E_STEP("  in hook_atol, calling orig_atol %p", FP_BITS(orig_atol));
     return orig_atol(s);
 }
-
-/* Progress on stderr (unbuffered), so the last line before a crash names
-   the arm64e step that crashed. */
-#define ARM64E_STEP(...) do { \
-    fprintf(stderr, "arm64e: " __VA_ARGS__); \
-    fputc('\n', stderr); \
-} while (0)
 
 /* Print the slot plthook_replace will write for `name` and how it is
    signed, and whether it is the global `var` the test calls through. */

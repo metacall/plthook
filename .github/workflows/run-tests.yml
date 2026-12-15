@@ -257,11 +257,22 @@ jobs:
         if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
         echo "DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}"
         cc --version
-        # TEMPORARY diagnostic: print every global ASan registers, so the one
-        # rejected by "AddrIsInMem(g->beg)" in the -O3 sanitizer builds is named
-        # (ignored by builds without ASan).
-        export ASAN_OPTIONS=report_globals=2
         make arm64e_tests ARM64E_REQUIRED=1
+    - name: Crash reports of the arm64e tests
+      # TEMPORARY diagnostic: the exception, brk code and symbolized backtrace
+      # of a crashed testprog (ReportCrash writes the report asynchronously).
+      if: ${{ failure() && !endsWith(matrix.os, '-intel') }}
+      run: |
+        for i in $(seq 1 30); do
+          ls ~/Library/Logs/DiagnosticReports/testprog*.ips >/dev/null 2>&1 && break
+          sleep 2
+        done
+        ls -lt ~/Library/Logs/DiagnosticReports/ /Library/Logs/DiagnosticReports/ 2>/dev/null || true
+        for f in $(ls -t ~/Library/Logs/DiagnosticReports/testprog*.ips 2>/dev/null | head -2); do
+          echo "======== $f ========"
+          cat "$f"
+          echo
+        done
 
 # TEMP-DISABLED   tests_on_windows:
 # TEMP-DISABLED     name: Tests on Windows (x86 and x64)
