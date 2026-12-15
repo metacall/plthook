@@ -257,6 +257,10 @@ jobs:
         if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
         echo "DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}"
         cc --version
+        # TEMPORARY diagnostic: leave SIGTRAP (failed pointer authentication) to
+        # the system, so the crash report shows the original trap; ASan's
+        # handler traps again while reading the signed pc of the first one.
+        export ASAN_OPTIONS=handle_sigtrap=0
         make arm64e_tests ARM64E_REQUIRED=1
     - name: Crash reports of the arm64e tests
       # TEMPORARY diagnostic: the exception, brk code and symbolized backtrace

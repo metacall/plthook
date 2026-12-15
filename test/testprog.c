@@ -586,6 +586,23 @@ static void show_signed_slot(plthook_t *plthook, const char *name, uintptr_t var
     SHOW_RAW(ptrauth_da_addr, when); \
 } while (0)
 
+/* TEMPORARY diagnostic: the value dyld left in a __ptrauth global next to
+   the same pointer signed here, in userland, with the global's schema (the
+   way plthook signs it). A difference means userland signing with that key
+   does not produce what the system and the compiler expect. */
+#define SHOW_SIGNATURE(var, key, addrdiv, disc) do { \
+    void *stored__ = *(void *volatile *)(uintptr_t)&(var); \
+    void *raw__ = ptrauth_strip(stored__, key); \
+    uintptr_t disc__ = (addrdiv) \
+        ? ptrauth_blend_discriminator((void *)(uintptr_t)&(var), disc) \
+        : (uintptr_t)(disc); \
+    void *mine__ = ptrauth_sign_unauthenticated(raw__, key, disc__); \
+    ARM64E_STEP("  %-18s dyld 0x%016llx, signed here 0x%016llx (%s)", #var, \
+                (unsigned long long)(uintptr_t)stored__, \
+                (unsigned long long)(uintptr_t)mine__, \
+                stored__ == mine__ ? "same" : "DIFFERENT"); \
+} while (0)
+
 #define REPLACE_SIGNED(name, hook, orig) do { \
     union { __typeof__(&hook) fp; void *ptr; } h__ = { &hook }; \
     union { __typeof__(orig) *fpp; void **ptr; } o__ = { &orig }; \
@@ -602,6 +619,10 @@ static void test_ptrauth_schemas_arm64e(void)
     show_signed_slot(plthook, "_strtold", (uintptr_t)&ptrauth_da_noaddr);
     show_signed_slot(plthook, "_atol", (uintptr_t)&ptrauth_da_addr);
     SHOW_RAW_ALL("before plthook_replace");
+    SHOW_SIGNATURE(ptrauth_ia_noaddr, ptrauth_key_asia, 0, 0);
+    SHOW_SIGNATURE(ptrauth_ia_addr, ptrauth_key_asia, 1, 0x1234);
+    SHOW_SIGNATURE(ptrauth_da_noaddr, ptrauth_key_asda, 0, 0x5678);
+    SHOW_SIGNATURE(ptrauth_da_addr, ptrauth_key_asda, 1, 0x9abc);
     REPLACE_SIGNED("atof", hook_atof, orig_atof);         /* IA, no address diversity */
     REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IA, address diversity, 0x1234 */
     REPLACE_SIGNED("strtold", hook_strtold, orig_strtold); /* DA, no address diversity, 0x5678 */
