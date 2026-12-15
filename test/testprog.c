@@ -466,12 +466,18 @@ static void test_pac_enforced_arm64e(void)
     }
 }
 
-/* Signed slots with the other keys, without address diversity and with
-   non-zero diversity. A constant initializer of a __ptrauth-qualified
-   pointer with an imported function becomes an auth-bind with that schema,
-   so plthook_replace must sign the replacement the same way and return a
-   callable oldfunc (DA/DB slots need xpacd to strip). Each slot has its own
-   import so that plthook_replace finds that slot and not a __auth_got one. */
+/* Signed slots with the IA and DA keys, with and without address
+   diversity and with non-zero diversity. A constant initializer of a
+   __ptrauth-qualified pointer with an imported function becomes an auth-bind
+   with that schema, so plthook_replace must sign the replacement the same way
+   and return a callable oldfunc (DA slots need xpacd to strip). Each slot has
+   its own import so that plthook_replace finds that slot and not a
+   __auth_got one.
+   The IB and DB keys are not tested: they are per-process, so an image
+   cannot carry fixups signed with them. The kernel's page-in linker
+   (xnu osfmk/vm/vm_dyld_pager.c, signPointer) rejects them with "Invalid ptr
+   auth key" and leaves the rest of that page's fixups unapplied, so the
+   compiler and linker never emit them in real binaries. */
 typedef double (*atof_t)(const char *);
 typedef float (*strtof_t)(const char *, char **);
 typedef long double (*strtold_t)(const char *, char **);
@@ -494,9 +500,9 @@ typedef long (*atol_t)(const char *);
 #endif
 
 static PTRAUTH_TEST_GLOBAL atof_t __ptrauth(ptrauth_key_asia, 0, 0) volatile ptrauth_ia_noaddr = atof;
-static PTRAUTH_TEST_GLOBAL strtof_t __ptrauth(ptrauth_key_asib, 1, 0x1234) volatile ptrauth_ib = strtof;
-static PTRAUTH_TEST_GLOBAL strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da = strtold;
-static PTRAUTH_TEST_GLOBAL atol_t __ptrauth(ptrauth_key_asdb, 1, 0x9abc) volatile ptrauth_db = atol;
+static PTRAUTH_TEST_GLOBAL strtof_t __ptrauth(ptrauth_key_asia, 1, 0x1234) volatile ptrauth_ia_addr = strtof;
+static PTRAUTH_TEST_GLOBAL strtold_t __ptrauth(ptrauth_key_asda, 0, 0x5678) volatile ptrauth_da_noaddr = strtold;
+static PTRAUTH_TEST_GLOBAL atol_t __ptrauth(ptrauth_key_asda, 1, 0x9abc) volatile ptrauth_da_addr = atol;
 
 static atof_t orig_atof;
 static strtof_t orig_strtof;
@@ -564,9 +570,9 @@ static void show_signed_slot(plthook_t *plthook, const char *name, uintptr_t var
 
 #define SHOW_RAW_ALL(when) do { \
     SHOW_RAW(ptrauth_ia_noaddr, when); \
-    SHOW_RAW(ptrauth_ib, when); \
-    SHOW_RAW(ptrauth_da, when); \
-    SHOW_RAW(ptrauth_db, when); \
+    SHOW_RAW(ptrauth_ia_addr, when); \
+    SHOW_RAW(ptrauth_da_noaddr, when); \
+    SHOW_RAW(ptrauth_da_addr, when); \
 } while (0)
 
 #define REPLACE_SIGNED(name, hook, orig) do { \
@@ -581,14 +587,14 @@ static void test_ptrauth_schemas_arm64e(void)
 
     CHK_PH(plthook_open(&plthook, NULL));
     show_signed_slot(plthook, "_atof", (uintptr_t)&ptrauth_ia_noaddr);
-    show_signed_slot(plthook, "_strtof", (uintptr_t)&ptrauth_ib);
-    show_signed_slot(plthook, "_strtold", (uintptr_t)&ptrauth_da);
-    show_signed_slot(plthook, "_atol", (uintptr_t)&ptrauth_db);
+    show_signed_slot(plthook, "_strtof", (uintptr_t)&ptrauth_ia_addr);
+    show_signed_slot(plthook, "_strtold", (uintptr_t)&ptrauth_da_noaddr);
+    show_signed_slot(plthook, "_atol", (uintptr_t)&ptrauth_da_addr);
     SHOW_RAW_ALL("before plthook_replace");
     REPLACE_SIGNED("atof", hook_atof, orig_atof);         /* IA, no address diversity */
-    REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IB, address diversity, 0x1234 */
+    REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IA, address diversity, 0x1234 */
     REPLACE_SIGNED("strtold", hook_strtold, orig_strtold); /* DA, no address diversity, 0x5678 */
-    REPLACE_SIGNED("atol", hook_atol, orig_atol);         /* DB, address diversity, 0x9abc */
+    REPLACE_SIGNED("atol", hook_atol, orig_atol);         /* DA, address diversity, 0x9abc */
     SHOW_RAW_ALL("after plthook_replace");
     plthook_close(plthook);
 
@@ -600,19 +606,19 @@ static void test_ptrauth_schemas_arm64e(void)
     if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof) {
         goto error;
     }
-    SHOW_RAW(ptrauth_ib, "before the call");
-    ARM64E_STEP("call through IB, address diversity, 0x1234");
-    if (ptrauth_ib("2.5", NULL) != 2.5f || !hooked_strtof) {
+    SHOW_RAW(ptrauth_ia_addr, "before the call");
+    ARM64E_STEP("call through IA, address diversity, 0x1234");
+    if (ptrauth_ia_addr("2.5", NULL) != 2.5f || !hooked_strtof) {
         goto error;
     }
-    SHOW_RAW(ptrauth_da, "before the call");
+    SHOW_RAW(ptrauth_da_noaddr, "before the call");
     ARM64E_STEP("call through DA, no address diversity, 0x5678");
-    if (ptrauth_da("3.5", NULL) != 3.5L || !hooked_strtold) {
+    if (ptrauth_da_noaddr("3.5", NULL) != 3.5L || !hooked_strtold) {
         goto error;
     }
-    SHOW_RAW(ptrauth_db, "before the call");
-    ARM64E_STEP("call through DB, address diversity, 0x9abc");
-    if (ptrauth_db("42") != 42 || !hooked_atol) {
+    SHOW_RAW(ptrauth_da_addr, "before the call");
+    ARM64E_STEP("call through DA, address diversity, 0x9abc");
+    if (ptrauth_da_addr("42") != 42 || !hooked_atol) {
         goto error;
     }
     return;
