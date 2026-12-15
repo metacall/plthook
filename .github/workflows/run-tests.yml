@@ -253,6 +253,10 @@ jobs:
         if [ -n "$XCODE" ]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
         echo "DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}"
         cc --version
+        # TEMPORARY diagnostic: print every global ASan registers, so the one
+        # rejected by "AddrIsInMem(g->beg)" in the -O3 sanitizer builds is named
+        # (ignored by builds without ASan).
+        export ASAN_OPTIONS=report_globals=2
         make arm64e_tests ARM64E_REQUIRED=1
 
 # TEMP-DISABLED   tests_on_windows:

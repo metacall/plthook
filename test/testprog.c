@@ -556,6 +556,19 @@ static void show_signed_slot(plthook_t *plthook, const char *name, uintptr_t var
     }
 }
 
+/* Raw 64-bit contents of a __ptrauth-qualified global, read without
+   authentication: the signed pointer, or an unprocessed chained fixup. */
+#define SHOW_RAW(var, when) \
+    ARM64E_STEP("  %-18s raw 0x%016llx (%s)", #var, \
+                (unsigned long long)(uintptr_t)*(void *volatile *)(uintptr_t)&(var), when)
+
+#define SHOW_RAW_ALL(when) do { \
+    SHOW_RAW(ptrauth_ia_noaddr, when); \
+    SHOW_RAW(ptrauth_ib, when); \
+    SHOW_RAW(ptrauth_da, when); \
+    SHOW_RAW(ptrauth_db, when); \
+} while (0)
+
 #define REPLACE_SIGNED(name, hook, orig) do { \
     union { __typeof__(&hook) fp; void *ptr; } h__ = { &hook }; \
     union { __typeof__(orig) *fpp; void **ptr; } o__ = { &orig }; \
@@ -571,27 +584,33 @@ static void test_ptrauth_schemas_arm64e(void)
     show_signed_slot(plthook, "_strtof", (uintptr_t)&ptrauth_ib);
     show_signed_slot(plthook, "_strtold", (uintptr_t)&ptrauth_da);
     show_signed_slot(plthook, "_atol", (uintptr_t)&ptrauth_db);
+    SHOW_RAW_ALL("before plthook_replace");
     REPLACE_SIGNED("atof", hook_atof, orig_atof);         /* IA, no address diversity */
     REPLACE_SIGNED("strtof", hook_strtof, orig_strtof);   /* IB, address diversity, 0x1234 */
     REPLACE_SIGNED("strtold", hook_strtold, orig_strtold); /* DA, no address diversity, 0x5678 */
     REPLACE_SIGNED("atol", hook_atol, orig_atol);         /* DB, address diversity, 0x9abc */
+    SHOW_RAW_ALL("after plthook_replace");
     plthook_close(plthook);
 
     /* Each call authenticates its slot with that slot's schema (a wrong
        signature faults), runs the hook, and calls the original through
        oldfunc. */
+    SHOW_RAW(ptrauth_ia_noaddr, "before the call");
     ARM64E_STEP("call through IA, no address diversity");
     if (ptrauth_ia_noaddr("1.5") != 1.5 || !hooked_atof) {
         goto error;
     }
+    SHOW_RAW(ptrauth_ib, "before the call");
     ARM64E_STEP("call through IB, address diversity, 0x1234");
     if (ptrauth_ib("2.5", NULL) != 2.5f || !hooked_strtof) {
         goto error;
     }
+    SHOW_RAW(ptrauth_da, "before the call");
     ARM64E_STEP("call through DA, no address diversity, 0x5678");
     if (ptrauth_da("3.5", NULL) != 3.5L || !hooked_strtold) {
         goto error;
     }
+    SHOW_RAW(ptrauth_db, "before the call");
     ARM64E_STEP("call through DB, address diversity, 0x9abc");
     if (ptrauth_db("42") != 42 || !hooked_atol) {
         goto error;
