@@ -6,6 +6,7 @@ jobs:
   oracle_client:
     name: Oracle instant client on macOS
     strategy:
+      fail-fast: false
       matrix:
         include:
         - os: macos-15
