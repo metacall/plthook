@@ -12,6 +12,29 @@ void OCIClientVersion(sword *featureRelease,
                       sword *increment,
                       sword *ext);
 
+/* Print the image and symbol an address belongs to, as dladdr sees it. */
+static void describe(const char *what, void *addr)
+{
+    Dl_info info;
+
+    if (addr == NULL) {
+        fprintf(stderr, "    %-5s NULL\n", what);
+        return;
+    }
+    if (!dladdr(addr, &info)) {
+        /* dladdr need not set an error, so dlerror may return NULL */
+        const char *error = dlerror();
+        fprintf(stderr, "    %-5s %p: dladdr failed: %s\n", what, addr, error ? error : "unknown error");
+        return;
+    }
+    fprintf(stderr, "    %-5s %p: %s in %s", what, addr,
+            info.dli_sname ? info.dli_sname : "?", info.dli_fname ? info.dli_fname : "?");
+    if (info.dli_saddr != NULL) {
+        fprintf(stderr, " +0x%llx", (unsigned long long)((size_t)addr - (size_t)info.dli_saddr));
+    }
+    fprintf(stderr, "\n");
+}
+
 static int check_import_addresses(plthook_t *ph)
 {
     unsigned int pos = 0;
@@ -23,29 +46,19 @@ static int check_import_addresses(plthook_t *ph)
     while (plthook_enum_entry(ph, &pos, &entry) == 0) {
         cnt++;
         void *symaddr = dlsym(RTLD_DEFAULT, entry.name + 1);
-#if 0
-        Dl_info info;
-        if (dladdr(symaddr, &info)) {
-            fprintf(stderr, "%s,%s:%s,", entry.name + 1, info.dli_fname, info.dli_sname);
-        } else {
-            fprintf(stderr, "dladdr error: %s - ,", dlerror());
-        }
-        if (dladdr(*entry.addr, &info)) {
-            fprintf(stderr, "%s:%s+0x%llx\n", info.dli_fname, info.dli_sname, (size_t)*entry.addr - (size_t)info.dli_saddr);
-        } else {
-            fprintf(stderr, "dladdr error: %s\n", dlerror());
-        }
-#endif
         if ((size_t)*entry.addr != (size_t)symaddr + (size_t)entry.addend) {
             if (entry.addend) {
                 fprintf(stderr, "%p:%p:%p:%s + 0x%llx\n", (void *)entry.addr, *entry.addr, symaddr, entry.name, (unsigned long long)entry.addend);
             } else {
-                fprintf(stderr, "%p:%p:%p:%s\n", entry.addr, *entry.addr, symaddr, entry.name);
+                fprintf(stderr, "%p:%p:%p:%s\n", (void *)entry.addr, *entry.addr, symaddr, entry.name);
             }
+            /* where the slot points and where dlsym says the symbol is */
+            describe("bound", *entry.addr);
+            describe("dlsym", symaddr);
             err++;
         }
     }
-    fprintf(stderr, "number of entries: %d\n", cnt);
+    fprintf(stderr, "number of entries: %d, mismatches: %d\n", cnt, err);
     return (err || cnt == 0) ? 1 : 0;
 }
 
