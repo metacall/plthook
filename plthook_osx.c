@@ -1281,6 +1281,7 @@ int plthook_replace(plthook_t *plthook, const char *funcname, void *funcaddr, vo
     unsigned int pos = 0;
     plthook_entry_t entry;
     int rv;
+    int matches = 0;
 
     if (plthook == NULL) {
         set_errmsg("invalid argument: The first argument is null.");
@@ -1313,7 +1314,12 @@ int plthook_replace(plthook_t *plthook, const char *funcname, void *funcaddr, vo
         }
         continue;
 matched:
-        if (oldfunc) {
+        /* A symbol can own more than one slot (e.g. a __got slot and a data
+           pointer in __data). Stopping at the first would leave the others
+           pointing at the original, so patch them all and return the
+           original from the first one. */
+        matches++;
+        if (oldfunc && matches == 1) {
 #if defined(__arm64e__) && __has_include(<ptrauth.h>)
             *oldfunc = entry.auth ? unsign_from_slot(*addr, entry.key) : *addr;
 #else
@@ -1345,9 +1351,11 @@ matched:
         } else {
             *addr = towrite;
         }
-        return 0;
     }
     if (rv == EOF) {
+        if (matches > 0) {
+            return 0;
+        }
         set_errmsg("no such function: %s", funcname);
         rv = PLTHOOK_FUNCTION_NOT_FOUND;
     }
