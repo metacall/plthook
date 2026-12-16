@@ -598,6 +598,72 @@ error:
 }
 #endif
 
+#if defined(__APPLE__)
+/*
+https://github.com/metacall/plthook/pull/28
+
+A symbol can own more than one slot: atoll is called directly, through the
+__got slot of its stub, and is stored in a data pointer, which is a bind of
+its own in __data. plthook_replace must patch every slot of the symbol, or
+calls through the other ones stay unhooked although it returns 0.
+*/
+typedef long long (*atoll_t)(const char *);
+static atoll_t volatile atoll_via_data = atoll;
+static atoll_t orig_atoll;
+static int hooked_atoll;
+
+static long long hook_atoll(const char *s)
+{
+    hooked_atoll++;
+    return orig_atoll(s) + 1;
+}
+
+static void test_replace_every_slot(void)
+{
+    const char *volatile num = "41";
+    plthook_t *plthook;
+    plthook_entry_t entry;
+    unsigned int pos = 0;
+    int slots = 0;
+    union { atoll_t fp; void *ptr; } hook = { &hook_atoll };
+    union { atoll_t *fpp; void **ptr; } orig = { &orig_atoll };
+
+    CHK_PH(plthook_open(&plthook, NULL));
+    while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
+        if (strcmp(entry.name, "_atoll") == 0) {
+            slots++;
+        }
+    }
+    if (slots < 2) {
+        /* otherwise this test would not check anything */
+        fprintf(stderr, "replace every slot: expected at least 2 slots for _atoll, found %d\n", slots);
+        exit(1);
+    }
+    CHK_PH(plthook_replace(plthook, "atoll", hook.ptr, orig.ptr));
+
+    hooked_atoll = 0;
+    if (atoll(num) != 42 || hooked_atoll != 1) {
+        fprintf(stderr, "replace every slot: direct call of atoll is not hooked (%d slots)\n", slots);
+        exit(1);
+    }
+    hooked_atoll = 0;
+    if (atoll_via_data(num) != 42 || hooked_atoll != 1) {
+        fprintf(stderr, "replace every slot: call of atoll through a data pointer is not hooked (%d slots)\n", slots);
+        exit(1);
+    }
+
+    {
+        union { atoll_t fp; void *ptr; } restore = { orig_atoll };
+        CHK_PH(plthook_replace(plthook, "atoll", restore.ptr, NULL));
+    }
+    plthook_close(plthook);
+    if (atoll(num) != 41 || atoll_via_data(num) != 41) {
+        fprintf(stderr, "replace every slot: atoll is not restored\n");
+        exit(1);
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     double expected_result = strtod("3.7", NULL);
@@ -640,6 +706,9 @@ int main(int argc, char **argv)
     /* without pointer authentication this still checks that the slots are
        found, replaced, called through and that the originals are returned */
     test_ptrauth_schemas_arm64e();
+#endif
+#if defined(__APPLE__)
+    test_replace_every_slot();
 #endif
     hook_function_calls_in_executable(open_mode);
     hook_function_calls_in_library(open_mode);
