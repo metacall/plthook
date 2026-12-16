@@ -610,7 +610,10 @@ calls through the other ones stay unhooked although it returns 0.
 typedef long long (*atoll_t)(const char *);
 static atoll_t volatile atoll_via_data = atoll;
 static atoll_t orig_atoll;
-static int hooked_atoll;
+/* volatile: the compiler knows atoll as a C library function that cannot
+   touch this counter, so with optimization it would fold the checks after
+   each call to a failure and drop every reference to atoll */
+static volatile int hooked_atoll;
 
 static long long hook_atoll(const char *s)
 {
