@@ -719,12 +719,21 @@ static int chained_fixups_iter_next(chained_fixups_iter_t *iter, chianed_fixups_
 
 
 /* Load-command file offsets are relative to the slice. In a universal file the
-   slice does not start at zero, so reads must be biased by where it does. */
+   slice does not start at zero, so reads must be biased by where it does.
+
+   The slice is the one with the cputype and cpusubtype of the loaded image.
+   An exact match is preferred. Failing that, the capability bits of the
+   subtype (CPU_SUBTYPE_MASK: CPU_SUBTYPE_LIB64, the arm64e ptrauth ABI
+   version) are ignored, as they need not agree between the fat header and
+   the image header; the remaining bits still tell arm64 and arm64e apart.
+   Returns 0 for a thin file, and -1 if the file is universal but has no
+   slice for the image, since reading at 0 would parse the fat header. */
 static off_t slice_offset_in_file(FILE *fp, const struct mach_header *mh)
 {
     struct fat_header fh;
     uint32_t i, nfat, magic;
     int is_fat64;
+    off_t masked_match = -1;
 
     if (fseeko(fp, 0, SEEK_SET) != 0 || fread(&fh, sizeof(fh), 1, fp) != 1) {
         return 0;
@@ -736,27 +745,39 @@ static off_t slice_offset_in_file(FILE *fp, const struct mach_header *mh)
     is_fat64 = (magic == FAT_MAGIC_64);
     nfat = OSSwapBigToHostInt32(fh.nfat_arch);
     for (i = 0; i < nfat; i++) {
+        cpu_type_t cputype;
+        cpu_subtype_t cpusubtype;
+        off_t offset;
+
         if (is_fat64) {
             struct fat_arch_64 fa;
             if (fread(&fa, sizeof(fa), 1, fp) != 1) {
-                return 0;
+                return -1;
             }
-            if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == mh->cputype
-                && (cpu_subtype_t)OSSwapBigToHostInt32(fa.cpusubtype) == mh->cpusubtype) {
-                return (off_t)OSSwapBigToHostInt64(fa.offset);
-            }
+            cputype = (cpu_type_t)OSSwapBigToHostInt32(fa.cputype);
+            cpusubtype = (cpu_subtype_t)OSSwapBigToHostInt32(fa.cpusubtype);
+            offset = (off_t)OSSwapBigToHostInt64(fa.offset);
         } else {
             struct fat_arch fa;
             if (fread(&fa, sizeof(fa), 1, fp) != 1) {
-                return 0;
+                return -1;
             }
-            if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == mh->cputype
-                && (cpu_subtype_t)OSSwapBigToHostInt32(fa.cpusubtype) == mh->cpusubtype) {
-                return (off_t)OSSwapBigToHostInt32(fa.offset);
-            }
+            cputype = (cpu_type_t)OSSwapBigToHostInt32(fa.cputype);
+            cpusubtype = (cpu_subtype_t)OSSwapBigToHostInt32(fa.cpusubtype);
+            offset = (off_t)OSSwapBigToHostInt32(fa.offset);
+        }
+        if (cputype != mh->cputype) {
+            continue;
+        }
+        if (cpusubtype == mh->cpusubtype) {
+            return offset;
+        }
+        if (masked_match == -1
+            && (cpusubtype & ~CPU_SUBTYPE_MASK) == (mh->cpusubtype & ~CPU_SUBTYPE_MASK)) {
+            masked_match = offset;
         }
     }
-    return 0;
+    return masked_match;
 }
 
 static int chained_fixups_iter_init(chained_fixups_iter_t *iter, const char *image_name, const struct mach_header *mh, const struct dyld_chained_starts_in_image *starts)
@@ -770,6 +791,13 @@ static int chained_fixups_iter_init(chained_fixups_iter_t *iter, const char *ima
     iter->image_name = image_name;
     iter->starts = starts;
     iter->slice_offset = slice_offset_in_file(iter->fp, mh);
+    if (iter->slice_offset < 0) {
+        set_errmsg("no slice for cputype %d, cpusubtype 0x%x in universal file %s",
+                   (int)mh->cputype, (unsigned int)mh->cpusubtype, image_name);
+        fclose(iter->fp);
+        iter->fp = NULL;
+        return PLTHOOK_INVALID_FILE_FORMAT;
+    }
     return 0;
 }
 

@@ -235,6 +235,9 @@ jobs:
     - name: Tests
       run: |
         make run_tests
+    - name: Tests on a universal library
+      run: |
+        make fat_tests
     - name: Tests arm64e parser
       run: |
         make parse_arm64e_tests
