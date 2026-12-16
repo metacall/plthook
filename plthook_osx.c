@@ -155,7 +155,7 @@ static void dump_maps(const char *image_name)
 
 typedef struct {
     const char *name;
-    int addend;
+    int64_t addend;
     char weak;
     void **addr;
     char auth;       /* slot holds a signed pointer (arm64e) */
@@ -196,7 +196,7 @@ typedef struct {
 
 static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const struct mach_header *mh, const char *image_name);
 static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind_off, uint32_t bind_size, char weak);
-static void set_bind_addr(data_t *d, unsigned int *idx, const char *sym_name, int seg_index, int seg_offset, int addend, char weak);
+static void set_bind_addr(data_t *d, unsigned int *idx, const char *sym_name, int seg_index, uint64_t seg_offset, int64_t addend, char weak);
 #if __MAC_OS_X_VERSION_MIN_REQUIRED >= 120000
 static int read_chained_fixups(data_t *d, const struct mach_header *mh, const char *image_name);
 static uint8_t *fileoff_to_vmaddr(data_t *data, size_t offset);
@@ -212,7 +212,7 @@ static int get_mem_prot(plthook_t *plthook, void *addr);
 static inline uint8_t *fileoff_to_vmaddr_in_segment(data_t *d, int segment_index, size_t offset)
 {
     const struct segment_command_64 *seg = d->segments[segment_index];
-    return (uint8_t *)(seg->vmaddr - seg->fileoff + d->slide + offset);
+    return (uint8_t *)(seg->vmaddr - seg->fileoff + (uint64_t)d->slide + offset);
 }
 
 static void set_errmsg(const char *fmt, ...) __attribute__((__format__ (__printf__, 1, 2)));
@@ -220,32 +220,34 @@ static void set_errmsg(const char *fmt, ...) __attribute__((__format__ (__printf
 static uint64_t uleb128(const uint8_t **p)
 {
     uint64_t r = 0;
-    int s = 0;
+    unsigned int s = 0;
+    uint8_t b;
     do {
-        r |= (uint64_t)(**p & 0x7f) << s;
+        b = *(*p)++;
+        if (s < 64) {
+            r |= (uint64_t)(b & 0x7f) << s;
+        }
         s += 7;
-    } while (*(*p)++ >= 0x80);
+    } while (b & 0x80);
     return r;
 }
 
-static int64_t sleb128(const uint8_t** p)
+static int64_t sleb128(const uint8_t **p)
 {
-    int64_t r = 0;
-    int s = 0;
-    for (;;) {
-        uint8_t b = *(*p)++;
-        if (b < 0x80) {
-          if (b & 0x40) {
-            r -= (0x80 - b) << s;
-          } else {
-            r |= (b & 0x3f) << s;
-          }
-          break;
+    uint64_t r = 0;
+    unsigned int s = 0;
+    uint8_t b;
+    do {
+        b = *(*p)++;
+        if (s < 64) {
+            r |= (uint64_t)(b & 0x7f) << s;
         }
-        r |= (b & 0x7f) << s;
         s += 7;
+    } while (b & 0x80);
+    if (s < 64 && (b & 0x40)) {
+        r |= ~(uint64_t)0 << s; /* sign-extend from the last byte */
     }
-    return r;
+    return (int64_t)r;
 }
 
 static char errmsg[512];
@@ -585,8 +587,8 @@ static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind
     const char *sym_name;
     int seg_index = 0;
     uint64_t seg_offset = 0;
-    int addend = 0;
-    int count, skip;
+    int64_t addend = 0;
+    uint64_t count, skip;
 #ifdef PLTHOOK_DEBUG_BIND
     int cond = data->plthook != NULL;
 #endif
@@ -594,7 +596,7 @@ static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind
     while (ptr < end) {
         uint8_t op = *ptr & BIND_OPCODE_MASK;
         uint8_t imm = *ptr & BIND_IMMEDIATE_MASK;
-        int i;
+        uint64_t i;
 
         DEBUG_BIND_IF(cond, "0x%02x: ", *ptr);
         ptr++;
@@ -607,7 +609,7 @@ static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind
             break;
         case BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB:
 #ifdef PLTHOOK_DEBUG_BIND
-            DEBUG_BIND_IF(cond, "BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: ordinal = %llu\n", uleb128(&ptr));
+            DEBUG_BIND_IF(cond, "BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: ordinal = %llu\n", (unsigned long long)uleb128(&ptr));
 #else
             uleb128(&ptr);
 #endif
@@ -629,16 +631,16 @@ static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind
             break;
         case BIND_OPCODE_SET_ADDEND_SLEB:
             addend = sleb128(&ptr);
-            DEBUG_BIND_IF(cond, "BIND_OPCODE_SET_ADDEND_SLEB: ordinal = %lld\n", addend);
+            DEBUG_BIND_IF(cond, "BIND_OPCODE_SET_ADDEND_SLEB: addend = %lld\n", (long long)addend);
             break;
         case BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB:
             seg_index = imm;
             seg_offset = uleb128(&ptr);
-            DEBUG_BIND_IF(cond, "BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: seg_index = %u, seg_offset = 0x%llx\n", seg_index, seg_offset);
+            DEBUG_BIND_IF(cond, "BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: seg_index = %d, seg_offset = 0x%llx\n", seg_index, (unsigned long long)seg_offset);
             break;
         case BIND_OPCODE_ADD_ADDR_ULEB:
             seg_offset += uleb128(&ptr);
-            DEBUG_BIND_IF(cond, "BIND_OPCODE_ADD_ADDR_ULEB: seg_offset = 0x%llx\n", seg_offset);
+            DEBUG_BIND_IF(cond, "BIND_OPCODE_ADD_ADDR_ULEB: seg_offset = 0x%llx\n", (unsigned long long)seg_offset);
             break;
         case BIND_OPCODE_DO_BIND:
             set_bind_addr(data, &idx, sym_name, seg_index, seg_offset, addend, weak);
@@ -648,7 +650,7 @@ static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind
         case BIND_OPCODE_DO_BIND_ADD_ADDR_ULEB:
             set_bind_addr(data, &idx, sym_name, seg_index, seg_offset, addend, weak);
             seg_offset += uleb128(&ptr) + sizeof(void*);
-            DEBUG_BIND_IF(cond, "BIND_OPCODE_DO_BIND_ADD_ADDR_ULEB: seg_offset = 0x%llx\n", seg_offset);
+            DEBUG_BIND_IF(cond, "BIND_OPCODE_DO_BIND_ADD_ADDR_ULEB: seg_offset = 0x%llx\n", (unsigned long long)seg_offset);
             break;
         case BIND_OPCODE_DO_BIND_ADD_ADDR_IMM_SCALED:
             set_bind_addr(data, &idx, sym_name, seg_index, seg_offset, addend, weak);
@@ -671,7 +673,7 @@ static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind
     return idx;
 }
 
-static void set_bind_addr(data_t *data, unsigned int *idx, const char *sym_name, int seg_index, int seg_offset, int addend, char weak)
+static void set_bind_addr(data_t *data, unsigned int *idx, const char *sym_name, int seg_index, uint64_t seg_offset, int64_t addend, char weak)
 {
     if (data->plthook != NULL) {
         size_t vmaddr = data->segments[seg_index]->vmaddr;
@@ -679,8 +681,8 @@ static void set_bind_addr(data_t *data, unsigned int *idx, const char *sym_name,
         bind_addr->name = sym_name;
         bind_addr->addend = addend;
         bind_addr->weak = weak;
-        bind_addr->addr = (void**)(vmaddr + data->slide + seg_offset);
-        DEBUG_BIND("bind_address[%u]: %s, %d, %d, %p, %p, %p\n", *idx, sym_name, seg_index, seg_offset, (void*)vmaddr, (void*)data->slide, bind_addr->addr);
+        bind_addr->addr = (void**)(vmaddr + (size_t)data->slide + seg_offset);
+        DEBUG_BIND("bind_address[%u]: %s, %d, 0x%llx, %p, %p, %p\n", *idx, sym_name, seg_index, (unsigned long long)seg_offset, (void*)vmaddr, (void*)data->slide, (void*)bind_addr->addr);
     }
     (*idx)++;
 }
@@ -773,7 +775,7 @@ static off_t slice_offset_in_file(FILE *fp, const struct mach_header *mh)
             return offset;
         }
         if (masked_match == -1
-            && (cpusubtype & ~CPU_SUBTYPE_MASK) == (mh->cpusubtype & ~CPU_SUBTYPE_MASK)) {
+            && ((uint32_t)cpusubtype & ~(uint32_t)CPU_SUBTYPE_MASK) == ((uint32_t)mh->cpusubtype & ~(uint32_t)CPU_SUBTYPE_MASK)) {
             masked_match = offset;
         }
     }
@@ -867,7 +869,7 @@ next_page:
         DEBUG_FIXUPS("      page_start[%u]     %u\n", j, seg->page_start[j]);
     }
     if (offset == 0) {
-        offset = seg->segment_offset + j * seg->page_size + seg->page_start[j];
+        offset = (off_t)(seg->segment_offset + j * seg->page_size + seg->page_start[j]);
     }
     if (fseeko(iter->fp, iter->slice_offset + offset, SEEK_SET) != 0) {
         set_errmsg("failed to seek to %lld in %s", offset, iter->image_name);
@@ -912,7 +914,7 @@ next_page:
 
 /* An arm64e chain entry carries its own layout. Report whether it binds, and
    pull out the import ordinal, the addend and the signing details when it does. */
-static int arm64e_bind_info(const chianed_fixups_entry_t *entry, uint32_t *ordinal, int *addend,
+static int arm64e_bind_info(const chianed_fixups_entry_t *entry, uint32_t *ordinal, int64_t *addend,
                             int *is_auth, uint8_t *key, uint16_t *diversity, uint8_t *addr_div)
 {
     int wide = (entry->ptr_format == DYLD_CHAINED_PTR_ARM64E_USERLAND24);
@@ -938,7 +940,7 @@ static int arm64e_bind_info(const chianed_fixups_entry_t *entry, uint32_t *ordin
         if (addend19 & 0x40000) {
             addend19 |= 0xFFF80000u;
         }
-        *addend = (int)(int32_t)addend19;
+        *addend = (int32_t)addend19;
     }
     return 1;
 }
@@ -1028,7 +1030,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
     num_binds = 0;
     while ((rv = chained_fixups_iter_next(&iter, &entry)) == 0) {
         if (entry.ptr_format == DYLD_CHAINED_PTR_64_OFFSET && entry.ptr.bind.bind) {
-            uint16_t ordinal = entry.ptr.bind.ordinal;
+            uint16_t ordinal = (uint16_t)entry.ptr.bind.ordinal; /* 16-bit field */
             uint32_t name_offset;
             char weak = 0;
             bind_address_t *bind_addr = &d->plthook->entries[num_binds];
@@ -1055,7 +1057,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
                 goto cleanup;
             }
             bind_addr->name = symbol_pool + name_offset;
-            bind_addr->addr = (void**)fileoff_to_vmaddr(d,  entry.offset);
+            bind_addr->addr = (void**)fileoff_to_vmaddr(d, (size_t)entry.offset);
             bind_addr->addend = entry.ptr.bind.addend;
             bind_addr->weak = weak;
 #ifdef PLTHOOK_DEBUG_FIXUPS
@@ -1077,7 +1079,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
             }
 #endif
             DEBUG_FIXUPS("        %-12s %-16s 0x%08llX              bind  %s/%s",
-                         segment_name_from_addr(d, entry.offset), section_name_from_addr(d, entry.offset), entry.offset, libname, symbol_pool + name_offset);
+                         segment_name_from_addr(d, (size_t)entry.offset), section_name_from_addr(d, (size_t)entry.offset), entry.offset, libname, symbol_pool + name_offset);
             if (entry.ptr.bind.addend != 0) {
                 DEBUG_FIXUPS(" + 0x%X", entry.ptr.bind.addend);
             }
@@ -1088,7 +1090,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
             num_binds++;
         } else if (entry_is_arm64e(&entry) && entry.ptr.arm64e_bind.bind) {
             uint32_t ordinal = 0, name_offset;
-            int addend = 0;
+            int64_t addend = 0;
             int is_auth = 0;
             uint8_t key = 0, addr_div = 0;
             uint16_t diversity = 0;
@@ -1107,7 +1109,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
             }
             name_offset = import[ordinal].name_offset;
             bind_addr->name = symbol_pool + name_offset;
-            bind_addr->addr = (void**)fileoff_to_vmaddr(d, entry.offset);
+            bind_addr->addr = (void**)fileoff_to_vmaddr(d, (size_t)entry.offset);
             bind_addr->addend = addend;
             bind_addr->weak = import[ordinal].weak_import;
             bind_addr->auth = (char)is_auth;
@@ -1117,7 +1119,7 @@ static int read_chained_fixups(data_t *d, const struct mach_header *mh, const ch
             num_binds++;
         } else if (entry.ptr_format == DYLD_CHAINED_PTR_64_OFFSET && !entry.ptr.bind.bind) {
             DEBUG_FIXUPS("        %-12s %-16s 0x%08llX            rebase  0x%08llX\n",
-                         segment_name_from_addr(d, entry.offset), section_name_from_addr(d, entry.offset), entry.offset, entry.ptr.rebase.target);
+                         segment_name_from_addr(d, (size_t)entry.offset), section_name_from_addr(d, (size_t)entry.offset), entry.offset, entry.ptr.rebase.target);
         }
     }
     chained_fixups_iter_deinit(&iter);
@@ -1368,7 +1370,7 @@ matched:
         }
 #endif
         if (!(entry.prot & PROT_WRITE)) {
-            size_t page_size = sysconf(_SC_PAGESIZE);
+            size_t page_size = (size_t)sysconf(_SC_PAGESIZE);
             void *base = (void*)((size_t)addr & ~(page_size - 1));
             if (mprotect(base, page_size, PROT_READ | PROT_WRITE) != 0) {
                 set_errmsg("Cannot change memory protection at address %p", base);

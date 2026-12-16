@@ -16,7 +16,7 @@ static int check_import_addresses(plthook_t *ph)
 {
     unsigned int pos = 0;
     plthook_entry_t entry;
-    int cnt;
+    int cnt = 0;
     int err = 0;
 
     fprintf(stderr, "Checking import addresses\n");
@@ -36,9 +36,9 @@ static int check_import_addresses(plthook_t *ph)
             fprintf(stderr, "dladdr error: %s\n", dlerror());
         }
 #endif
-        if ((size_t)*entry.addr != (size_t)symaddr + entry.addend) {
+        if ((size_t)*entry.addr != (size_t)symaddr + (size_t)entry.addend) {
             if (entry.addend) {
-                fprintf(stderr, "%p:%p:%p:%s + 0x%x\n", entry.addr, *entry.addr, symaddr, entry.name, entry.addend);
+                fprintf(stderr, "%p:%p:%p:%s + 0x%llx\n", (void *)entry.addr, *entry.addr, symaddr, entry.name, (unsigned long long)entry.addend);
             } else {
                 fprintf(stderr, "%p:%p:%p:%s\n", entry.addr, *entry.addr, symaddr, entry.name);
             }
