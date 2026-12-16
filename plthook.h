@@ -45,6 +45,10 @@
 #define PLTHOOK_INTERNAL_ERROR       6
 #define PLTHOOK_NOT_IMPLEMENTED      7
 
+#ifdef __APPLE__
+#include <stdint.h>
+#endif
+
 typedef struct plthook plthook_t;
 
 #ifdef __cplusplus
@@ -69,7 +73,7 @@ typedef struct {
     const char *name;
     void **addr;
 #ifdef __APPLE__
-    int addend;
+    int64_t addend;
     // memory protection information. bitwise-OR of PROT_READ, PROT_WRITE and PROT_EXEC
     int prot;
     char weak;

@@ -51,14 +51,6 @@
 #define __attribute__(arg)
 #endif
 
-#if defined _LP64 /* data model: I32/LP64 */
-#define SIZE_T_FMT "lu"
-#elif defined _WIN64  /* data model: IL32/P64 */
-#define SIZE_T_FMT "I64u"
-#else
-#define SIZE_T_FMT "u"
-#endif
-
 #if defined(__CYGWIN__) || defined(__MINGW32__) || defined(__MINGW64__) \
     || ((defined(__MSYS__) || defined(__MSYS2__)) && defined(__clang__))
 #define stricmp strcasecmp
@@ -140,6 +132,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
     size_t dload_count = 0;
     unsigned int num_entries = 0;
     size_t ordinal_name_buflen = 0;
+    size_t alloc_size;
     size_t idx;
     char *ordinal_name_buf;
 
@@ -158,7 +151,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
 
         while (ilt_thunk->u1.AddressOfData != 0) {
             if (IMAGE_SNAP_BY_ORDINAL(ilt_thunk->u1.Ordinal)) {
-                int ordinal = IMAGE_ORDINAL(ilt_thunk->u1.Ordinal);
+                int ordinal = (int)IMAGE_ORDINAL(ilt_thunk->u1.Ordinal);
                 const char *name = NULL;
                 if (is_winsock2_dll) {
                     name = winsock2_ordinal2name(ordinal);
@@ -166,9 +159,9 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
                 if (name == NULL) {
 #if defined(__CYGWIN__) || defined(__MINGW32__) || defined(__MINGW64__) \
     || ((defined(__MSYS__) || defined(__MSYS2__)) && defined(__clang__))
-                    ordinal_name_buflen += snprintf(NULL, 0, "%s:@%d", module_name, ordinal) + 1;
+                    ordinal_name_buflen += (size_t)snprintf(NULL, 0, "%s:@%d", module_name, ordinal) + 1;
 #else
-                    ordinal_name_buflen += _scprintf("%s:@%d", module_name, ordinal) + 1;
+                    ordinal_name_buflen += (size_t)_scprintf("%s:@%d", module_name, ordinal) + 1;
 #endif
                 }
             }
@@ -178,7 +171,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
     }
 
     /* Calculate size to allocate memory (Delayed Load Import Table) */
-    nt = (PIMAGE_NT_HEADERS)((uintptr_t)hMod + ((PIMAGE_DOS_HEADER)hMod)->e_lfanew);
+    nt = (PIMAGE_NT_HEADERS)((uintptr_t)hMod + (uintptr_t)((PIMAGE_DOS_HEADER)hMod)->e_lfanew);
     dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
 
     if (dir->VirtualAddress && dir->Size) {
@@ -189,7 +182,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
 
         for (iterator = 0; iterator < dload_count && dload->DllNameRVA != 0; iterator++, dload++) {
             /* Check if it uses absolute addresses or RVAs */
-            BOOL uses_rva = dload->Attributes.AllAttributes & DLATTR_RVA;
+            BOOL uses_rva = (dload->Attributes.AllAttributes & DLATTR_RVA) != 0;
             /* Import Name Table (INT) contains function names */
             IMAGE_THUNK_DATA *int_thunk = (IMAGE_THUNK_DATA*)(
                 uses_rva
@@ -205,7 +198,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
 
             while (int_thunk->u1.AddressOfData != 0) {
                 if (IMAGE_SNAP_BY_ORDINAL(int_thunk->u1.Ordinal)) {
-                    int ordinal = IMAGE_ORDINAL(int_thunk->u1.Ordinal);
+                    int ordinal = (int)IMAGE_ORDINAL(int_thunk->u1.Ordinal);
                     const char *name = NULL;
                     if (is_winsock2_dll) {
                         name = winsock2_ordinal2name(ordinal);
@@ -213,9 +206,9 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
                     if (name == NULL) {
 #if defined(__CYGWIN__) || defined(__MINGW32__) || defined(__MINGW64__) \
     || ((defined(__MSYS__) || defined(__MSYS2__)) && defined(__clang__))
-                        ordinal_name_buflen += snprintf(NULL, 0, "%s:@%d", module_name, ordinal) + 1;
+                        ordinal_name_buflen += (size_t)snprintf(NULL, 0, "%s:@%d", module_name, ordinal) + 1;
 #else
-                        ordinal_name_buflen += _scprintf("%s:@%d", module_name, ordinal) + 1;
+                        ordinal_name_buflen += (size_t)_scprintf("%s:@%d", module_name, ordinal) + 1;
 #endif
                     }
                 }
@@ -225,10 +218,13 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
         }
     }
 
-    plthook = calloc(1, offsetof(plthook_t, entries) + sizeof(import_address_entry_t) * num_entries + ordinal_name_buflen);
+    alloc_size = offsetof(plthook_t, entries) + sizeof(import_address_entry_t) * num_entries + ordinal_name_buflen;
+    plthook = calloc(1, alloc_size);
 
     if (plthook == NULL) {
-        set_errmsg("failed to allocate memory: %" SIZE_T_FMT " bytes", sizeof(plthook_t));
+        /* %lu: the "I64" and "z" size_t modifiers are not available with
+           every C runtime these builds use, and -Wpedantic rejects "I64" */
+        set_errmsg("failed to allocate memory: %lu bytes", (unsigned long)alloc_size);
         return PLTHOOK_OUT_OF_MEMORY;
     }
     plthook->hMod = hMod;
@@ -253,7 +249,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
             const char *name = NULL;
 
             if (IMAGE_SNAP_BY_ORDINAL(ilt_thunk->u1.Ordinal)) {
-                int ordinal = IMAGE_ORDINAL(ilt_thunk->u1.Ordinal);
+                int ordinal = (int)IMAGE_ORDINAL(ilt_thunk->u1.Ordinal);
                 if (is_winsock2_dll) {
                     name = winsock2_ordinal2name(ordinal);
                 }
@@ -284,7 +280,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
 
         for (iterator = 0, dload = dload_head; iterator < dload_count && dload->DllNameRVA != 0; iterator++, dload++) {
             /* Check if it uses absolute addresses or RVAs */
-            BOOL uses_rva = dload->Attributes.AllAttributes & DLATTR_RVA;
+            BOOL uses_rva = (dload->Attributes.AllAttributes & DLATTR_RVA) != 0;
             /* Import Name Table (INT) contains function names */
             IMAGE_THUNK_DATA *int_thunk = (IMAGE_THUNK_DATA*)(
                 uses_rva
@@ -311,7 +307,7 @@ static int plthook_open_real(plthook_t **plthook_out, HMODULE hMod)
                 const char *name = NULL;
 
                 if (IMAGE_SNAP_BY_ORDINAL(int_thunk->u1.Ordinal)) {
-                    int ordinal = IMAGE_ORDINAL(int_thunk->u1.Ordinal);
+                    int ordinal = (int)IMAGE_ORDINAL(int_thunk->u1.Ordinal);
                     if (is_winsock2_dll) {
                         name = winsock2_ordinal2name(ordinal);
                     }
@@ -456,7 +452,7 @@ static void set_errmsg2(_Printf_format_string_ const char *fmt, ...)
     len = strlen(errbuf);
     FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM |FORMAT_MESSAGE_IGNORE_INSERTS,
                    NULL, GetLastError(), MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-                   errbuf + len, sizeof(errbuf) - len - 1, NULL);
+                   errbuf + len, (DWORD)(sizeof(errbuf) - len - 1), NULL);
 }
 
 static const char *winsock2_ordinal2name(int ordinal)

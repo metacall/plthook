@@ -13,7 +13,9 @@ CFLAGS_SHARED = -shared -fPIC
 # ifeq ($(findstring clang,$(CC)),clang)
 # CFLAGS_WARNING = -Weverything -Wpedantic
 # else
-CFLAGS_WARNING = -Wall -Wextra -Wpedantic
+# -Wconversion: -Wall and -Wextra do not warn about implicit conversions
+# that can change a value, e.g. an int64_t stored into an int.
+CFLAGS_WARNING = -Wall -Wextra -Wpedantic -Wconversion
 # endif
 CFLAGS = $(CFLAGS_WARNING) $(EXTRA_CFLAGS) $(OPT_CFLAGS)
 LDFLAGS = $(EXTRA_LDFLAGS) $(OPT_LDFLAGS)
@@ -74,8 +76,7 @@ ifneq (,$(findstring MINGW,$(UNAME_S)))
   LIBS = -ldbghelp
   PLTHOOK_C = plthook_win32.c
   DEF_FILE = libtest.def -Wl,--out-implib=libtest.a
-  # TODO:
-  # CFLAGS_WARNING += -Werror
+  CFLAGS_WARNING += -Werror
 endif
 
 ifneq (,$(findstring CYGWIN,$(UNAME_S)))
@@ -88,6 +89,7 @@ ifneq (,$(findstring CYGWIN,$(UNAME_S)))
   DEF_FILE = libtest.def -Wl,--out-implib=libtest.a
   # TODO:
   # CFLAGS_WARNING += -Werror
+  CFLAGS_WARNING += -Werror=conversion -Werror=sign-conversion
 endif
 
 ifeq ($(UNAME_S),Darwin)

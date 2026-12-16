@@ -1110,7 +1110,7 @@ static int plthook_open_real(plthook_t **plthook_out, struct link_map *lmap)
     uintptr_t dyn_addr_base = 0;
 
     if (page_size == 0) {
-        page_size = sysconf(_SC_PAGESIZE);
+        page_size = (size_t)sysconf(_SC_PAGESIZE);
     }
 
 #if defined __linux__
