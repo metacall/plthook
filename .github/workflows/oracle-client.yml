@@ -6,15 +6,13 @@ jobs:
   oracle_client:
     name: Oracle instant client on macOS
     strategy:
+      fail-fast: false
       matrix:
         include:
-        - os: macos-14
+        - os: macos-15
           url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos-arm64.dmg
-        # TODO:
-        # - os: macos-15
-        #   url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos-arm64.dmg
-        # - os: macos-15-intel
-        #   url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos.dmg
+        - os: macos-15-intel
+          url: https://download.oracle.com/otn_software/mac/instantclient/instantclient-basiclite-macos.dmg
     runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v4
@@ -40,6 +38,13 @@ jobs:
           popd
           hdiutil detach $dir
         done
+    - name: binding format of the Oracle instant client
+      run: |
+        OCI_DIR=$(ls -d $HOME/Downloads/instantclient*)
+        ls -l $OCI_DIR/libclntsh*
+        otool -hv $OCI_DIR/libclntsh.dylib
+        otool -l $OCI_DIR/libclntsh.dylib | grep -E -A4 'LC_DYLD_CHAINED_FIXUPS|LC_DYLD_INFO|LC_BUILD_VERSION|LC_VERSION_MIN' || true
+        xcrun dyld_info -fixup_chains $OCI_DIR/libclntsh.dylib | head -20 || true
     - name: check import addresses in Oracle instant client
       run: |
         OCI_DIR=$(ls -d $HOME/Downloads/instantclient*)
