@@ -101,7 +101,7 @@ endif
 all: libtest.$(SOEXT) testprog$(EXEEXT)
 
 libtest.$(SOEXT): libtest.c libtest.h
-	$(CC) $(CFLAGS_SHARED) $(CFLAGS) -DLIBTEST_DLL -o libtest.$(SOEXT) libtest.c $(DEF_FILE) -lm $(LDFLAGS)
+	$(CC) $(CFLAGS_SHARED) $(CFLAGS) $(LIBTEST_CFLAGS) -DLIBTEST_DLL -o libtest.$(SOEXT) libtest.c $(DEF_FILE) -lm $(LDFLAGS)
 
 testprog$(EXEEXT): testprog.c testlazybinding.c ../$(PLTHOOK_C) libtest.h
 	$(CC) $(CFLAGS_EXE) $(CFLAGS) -o testprog$(EXEEXT) -I.. testprog.c testlazybinding.c ../$(PLTHOOK_C) -L. -ltest $(LIBS) $(LDFLAGS)
@@ -139,9 +139,67 @@ relro_pie_tests:
 # __auth_got, whose slots hold signed pointers. testprog both enumerates the
 # imports and calls through the hooked slots, so this covers parsing the
 # arm64e chains and writing correctly signed replacements.
+# macOS only runs third-party arm64e binaries built with ptrauth ABI version
+# 1 (`otool -hv` shows USR01), which the Xcode 26 toolchain produces; ABI
+# version 0 (USR00, older toolchains) is killed at exec unless the
+# -arm64e_preview_abi boot-arg is set. Where the probe cannot run this is
+# skipped, or fails with ARM64E_REQUIRED=1 (used by CI, so the test cannot
+# silently stop running). parse_arm64e_tests covers the parser everywhere.
 arm64e_tests:
 	@echo ------------ check arm64e ------------
-	$(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e"
+	@echo 'int main(void) { return 0; }' > arm64e_probe.c
+	$(CC) -arch arm64e -o arm64e_probe arm64e_probe.c
+	otool -hv arm64e_probe
+	@if ./arm64e_probe; then \
+	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e" && \
+	  echo "------------ check arm64e with libtest in DYLD_CHAINED_PTR_ARM64E (1) ------------" && \
+	  $(MAKE) run_tests "EXTRA_CFLAGS=-arch arm64e" "LIBTEST_CFLAGS=$(ARM64E_FMT1_CFLAGS)" && \
+	  otool -hv libtest.so && \
+	  xcrun dyld_info -fixup_chains libtest.so | grep -E 'pointer_format: +1 '; \
+	elif [ -n "$(ARM64E_REQUIRED)" ]; then \
+	  echo "error: this machine cannot execute arm64e binaries (needs ptrauth ABI USR01 from the Xcode 26 toolchain, or the -arm64e_preview_abi boot-arg)"; \
+	  exit 1; \
+	else \
+	  echo "skip: this machine cannot execute arm64e binaries (needs ptrauth ABI USR01 from the Xcode 26 toolchain, or the -arm64e_preview_abi boot-arg)"; \
+	fi
+
+# Deployment target that makes the linker emit DYLD_CHAINED_PTR_ARM64E (1)
+# instead of DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12). The tests below check
+# the format they get, so a toolchain change cannot silently drop coverage.
+ARM64E_FMT1_CFLAGS = -mmacosx-version-min=11.0
+
+# Run the Mach-O parser on arm64 and arm64e images (libtest and testprog)
+# without executing them, and compare the enumerated binds with
+# `dyld_info -fixups`, including the signing details (key, diversity, address
+# diversity) of arm64e auth-binds. testarm64e runs natively, so this works on any
+# macOS host. arm64 is the control: it must always pass.
+PARSE_ARCHS = arm64 arm64e
+
+testarm64e$(EXEEXT): testarm64e.c ../plthook_osx.c ../plthook.h
+	$(CC) $(CFLAGS) -o testarm64e$(EXEEXT) -I.. testarm64e.c $(LDFLAGS)
+
+parse_arm64e_tests: testarm64e$(EXEEXT)
+	@set -e; for arch in $(PARSE_ARCHS); do \
+	  echo "------------ check parser on $$arch images ------------"; \
+	  $(CC) $(CFLAGS_SHARED) $(CFLAGS_WARNING) -arch $$arch -DLIBTEST_DLL -o libtest_$$arch.so libtest.c; \
+	  $(CC) $(CFLAGS_WARNING) -arch $$arch -o testprog_$$arch -I.. testprog.c testlazybinding.c ../plthook_osx.c libtest_$$arch.so -ldl; \
+	  for img in libtest_$$arch.so testprog_$$arch; do \
+	    xcrun dyld_info -fixups $$img; \
+	    xcrun dyld_info -fixups $$img | awk '$$4 ~ /bind/ { print $$3, $$5, $$6, $$7, $$8 }' > $$img.binds; \
+	    ./testarm64e$(EXEEXT) $$img $$img.binds; \
+	  done; \
+	done
+	@set -e; \
+	echo "------------ check that arm64e images default to DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12) ------------"; \
+	xcrun dyld_info -fixup_chains libtest_arm64e.so | grep -E 'pointer_format: +12 '; \
+	echo "------------ check parser on DYLD_CHAINED_PTR_ARM64E (1) ------------"; \
+	$(CC) $(CFLAGS_SHARED) $(CFLAGS_WARNING) -arch arm64e $(ARM64E_FMT1_CFLAGS) -DLIBTEST_DLL -o libtest_arm64e_fmt1.so libtest.c; \
+	xcrun dyld_info -fixups libtest_arm64e_fmt1.so; \
+	xcrun dyld_info -fixup_chains libtest_arm64e_fmt1.so | grep -E 'pointer_format: +1 '; \
+	xcrun dyld_info -fixups libtest_arm64e_fmt1.so | awk '$$4 ~ /bind/ { print $$3, $$5, $$6, $$7, $$8 }' > libtest_arm64e_fmt1.so.binds; \
+	./testarm64e$(EXEEXT) libtest_arm64e_fmt1.so libtest_arm64e_fmt1.so.binds; \
+	echo "------------ check parser on DYLD_CHAINED_PTR_ARM64E_USERLAND (9), synthetic ------------"; \
+	./testarm64e$(EXEEXT) libtest_arm64e_fmt1.so libtest_arm64e_fmt1.so.binds 1:9
 
 relro_pie_m32_tests:
 	@echo ------------ check 32-bit ------------
@@ -165,3 +223,4 @@ relro_pie_tests_on_valgrind:
 
 clean:
 	$(RM) libtest.$(SOEXT) testprog$(EXEEXT)
+	$(RM) testarm64e$(EXEEXT) libtest_*.so testprog_* *.binds arm64e_probe arm64e_probe.c
