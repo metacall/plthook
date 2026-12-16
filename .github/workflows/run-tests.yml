@@ -65,6 +65,10 @@ jobs:
     - uses: actions/checkout@v4
     - name: Install packages
       run: |
+        # The image selects the amd64v3 builds (in more than one file), whose
+        # valgrind has AVX2 in its 32-bit preload libraries, which its x86
+        # frontend cannot run (SIGILL). Use the baseline amd64 builds.
+        sudo sed -i '/Architecture-Variants/d' /etc/apt/apt.conf.d/*
         sudo apt update
         sudo apt install -y gcc-multilib libc6-dbg valgrind clang
         sudo dpkg --add-architecture i386
