@@ -635,8 +635,16 @@ static void test_replace_every_slot(void)
         }
     }
     if (slots < 2) {
-        /* otherwise this test would not check anything */
+        /* otherwise this test would not check anything; list what the
+           executable imports, to see what the compiler made of atoll */
+        unsigned int total = 0;
         fprintf(stderr, "replace every slot: expected at least 2 slots for _atoll, found %d\n", slots);
+        pos = 0;
+        while (plthook_enum_entry(plthook, &pos, &entry) == 0) {
+            fprintf(stderr, "  %p %s%s\n", (void *)entry.addr, entry.name, entry.weak ? " (weak)" : "");
+            total++;
+        }
+        fprintf(stderr, "  %u entries\n", total);
         exit(1);
     }
     CHK_PH(plthook_replace(plthook, "atoll", hook.ptr, orig.ptr));
