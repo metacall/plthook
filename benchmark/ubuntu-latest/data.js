@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797492778887,
+  "lastUpdate": 1797494861555,
   "repoUrl": "https://github.com/metacall/plthook",
   "entries": {
     "plthook (ubuntu-latest)": [
@@ -180,6 +180,96 @@ window.BENCHMARK_DATA = {
             "value": 6623.747,
             "unit": "ms/iter",
             "extra": "iterations: 1\ncpu: 6623.159 ms\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "committer": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "distinct": true,
+          "id": "d420a38340ad1d2f980dc66e522edad186561df3",
+          "message": "ci: do not store the benchmark results of a commit twice.\n\nRe-running the failed jobs of a run also runs the publish job again,\nwith every result of the run, and github-action-benchmark appends a\nresult even if its commit is already stored. Each re-run of a cancelled\nmacOS job stored the Ubuntu and Windows results once more.\n\nLook for the commit in benchmark/<os>/data.js before storing, and store\nonly the platforms that do not have it yet.",
+          "timestamp": "2026-12-17T08:47:21+01:00",
+          "tree_id": "5ca65ef1e0b1425f1ba609587136a4e3627393fe",
+          "url": "https://github.com/metacall/plthook/commit/d420a38340ad1d2f980dc66e522edad186561df3"
+        },
+        "date": 1797494861544,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "open/executable",
+            "value": 34.433,
+            "unit": "us/iter",
+            "extra": "iterations: 2904\ncpu: 34.428 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_handle",
+            "value": 34.328,
+            "unit": "us/iter",
+            "extra": "iterations: 2909\ncpu: 34.327 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_address",
+            "value": 34.468,
+            "unit": "us/iter",
+            "extra": "iterations: 2909\ncpu: 34.464 us\nthreads: 1"
+          },
+          {
+            "name": "enum/executable",
+            "value": 126.814,
+            "unit": "ns/iter",
+            "extra": "iterations: 796955\ncpu: 126.814 ns\nthreads: 1"
+          },
+          {
+            "name": "enum/library",
+            "value": 16.551,
+            "unit": "ns/iter",
+            "extra": "iterations: 6180312\ncpu: 16.549 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/first",
+            "value": 4370.774,
+            "unit": "ns/iter",
+            "extra": "iterations: 22952\ncpu: 4369.973 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/last",
+            "value": 4660.37,
+            "unit": "ns/iter",
+            "extra": "iterations: 21439\ncpu: 4658.469 ns\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:0",
+            "value": 0.147,
+            "unit": "ms/iter",
+            "extra": "iterations: 681\ncpu: 0.147 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:64",
+            "value": 23.374,
+            "unit": "ms/iter",
+            "extra": "iterations: 5\ncpu: 23.351 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:256",
+            "value": 333.49,
+            "unit": "ms/iter",
+            "extra": "iterations: 1\ncpu: 333.457 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:1024",
+            "value": 5241.077,
+            "unit": "ms/iter",
+            "extra": "iterations: 1\ncpu: 5240.677 ms\nthreads: 1"
           }
         ]
       }
