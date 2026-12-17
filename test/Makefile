@@ -125,7 +125,7 @@ benchmark$(EXEEXT): benchmark.c ../$(PLTHOOK_C) ../plthook.h
 	$(CC) $(CFLAGS_WARNING) $(EXTRA_CFLAGS) $(BENCH_CFLAGS) -o benchmark$(EXEEXT) -I.. benchmark.c ../$(PLTHOOK_C) $(LIBS) $(LDFLAGS)
 
 bench: libtest.$(SOEXT) benchmark$(EXEEXT)
-	$(LIBPATH_ENV) $(KICK_CMD) ./benchmark$(EXEEXT) -l ./libtest.$(SOEXT) -o benchmark.json $(BENCH_ARGS)
+	$(LIBPATH_ENV) $(KICK_CMD) ./benchmark$(EXEEXT) -l ./libtest.$(SOEXT) -o benchmark.json -m benchmark.md $(BENCH_ARGS)
 
 # A universal library puts each slice partway into the file, which is a
 # different path through the chained-fixups reader than a thin one.
@@ -264,6 +264,6 @@ relro_pie_tests_on_valgrind:
 	$(MAKE) run_tests "EXTRA_CFLAGS=-m32 -Wl,-z,relro,-z,now" KICK_CMD=valgrind
 
 clean:
-	$(RM) libtest.$(SOEXT) testprog$(EXEEXT) benchmark$(EXEEXT) benchmark.json
+	$(RM) libtest.$(SOEXT) testprog$(EXEEXT) benchmark$(EXEEXT) benchmark.json benchmark.md
 	$(RM) testarm64e$(EXEEXT) libtest_*.so testprog_* *.binds arm64e_probe arm64e_probe.c
 	$(RM) $(FAT_SLICES)

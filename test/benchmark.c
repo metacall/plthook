@@ -23,7 +23,7 @@
  *
  * Usage:
  *   benchmark [-l LIBRARY] [-n COUNTS] [-r REPETITIONS] [-t MILLISECONDS]
- *             [-f FILTER] [-o FILE]
+ *             [-f FILTER] [-o FILE] [-m FILE]
  *
  *   -l  test library to open and to copy (default ./libtest.so)
  *   -n  comma-separated library counts for open_all (default 0,64,256,1024)
@@ -31,25 +31,39 @@
  *   -t  minimum time of a repetition in milliseconds (default 100)
  *   -f  run only the cases whose name contains FILTER
  *   -o  write the results as Google Benchmark JSON to FILE
+ *   -m  write the results as a Markdown table to FILE
  */
 #if defined(__linux__) || defined(__CYGWIN__)
 #define _GNU_SOURCE
 #endif
-#include <dlfcn.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <tlhelp32.h>
+#else
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #else
 #include <link.h>
 #endif
+#endif
 #include "plthook.h"
+
+#ifdef _WIN32
+#define DEFAULT_LIBRARY "./libtest.dll"
+#define LIBRARY_SUFFIX ".dll"
+#else
+#define DEFAULT_LIBRARY "./libtest.so"
+#define LIBRARY_SUFFIX ".so"
+#endif
 
 #define MAX_RESULTS 64
 #define MAX_REPETITIONS 101
@@ -109,7 +123,138 @@ static void list_add(list_t *list, void *item)
 }
 
 /* ------------------------------------------------------------------------ */
-/* clocks                                                                   */
+/* platform: clocks, libraries, files and loaded objects                    */
+
+#ifdef _WIN32
+
+static uint64_t real_ns(void)
+{
+    static LARGE_INTEGER frequency;
+    LARGE_INTEGER counter;
+    uint64_t c, f;
+
+    if (frequency.QuadPart == 0) {
+        QueryPerformanceFrequency(&frequency);
+    }
+    QueryPerformanceCounter(&counter);
+    c = (uint64_t)counter.QuadPart;
+    f = (uint64_t)frequency.QuadPart;
+    return c / f * 1000000000ull + c % f * 1000000000ull / f;
+}
+
+static uint64_t cpu_ns(void)
+{
+    FILETIME creation, exit_time, kernel, user;
+    ULARGE_INTEGER k, u;
+
+    GetProcessTimes(GetCurrentProcess(), &creation, &exit_time, &kernel, &user);
+    k.LowPart = kernel.dwLowDateTime;
+    k.HighPart = kernel.dwHighDateTime;
+    u.LowPart = user.dwLowDateTime;
+    u.HighPart = user.dwHighDateTime;
+    return (k.QuadPart + u.QuadPart) * 100; /* in units of 100 ns */
+}
+
+static const char *last_error(void)
+{
+    static char buf[256];
+    DWORD len = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                               NULL, GetLastError(), 0, buf, (DWORD)sizeof(buf), NULL);
+    while (len > 0 && (buf[len - 1] == '\r' || buf[len - 1] == '\n')) {
+        buf[--len] = '\0';
+    }
+    return buf;
+}
+
+static void *lib_open(const char *path)
+{
+    void *handle = LoadLibraryA(path);
+    if (handle == NULL) {
+        fail(path, last_error());
+    }
+    return handle;
+}
+
+static void *lib_symbol(void *handle, const char *name)
+{
+    FARPROC proc = GetProcAddress(handle, name);
+    void *address;
+    if (proc == NULL) {
+        fail(name, last_error());
+    }
+    memcpy(&address, &proc, sizeof(address)); /* a function pointer as data */
+    return address;
+}
+
+static void lib_close(void *handle)
+{
+    FreeLibrary(handle);
+}
+
+static void copy_file(const char *from, const char *to)
+{
+    if (!CopyFileA(from, to, FALSE)) {
+        fail(to, last_error());
+    }
+}
+
+static void remove_file(const char *path)
+{
+    DeleteFileA(path);
+}
+
+static void make_temp_dir(char *dir, size_t size)
+{
+    char tmp[MAX_PATH];
+    DWORD len = GetTempPathA((DWORD)sizeof(tmp), tmp);
+    if (len == 0 || len >= sizeof(tmp)) {
+        fail("cannot get the temporary directory", last_error());
+    }
+    snprintf(dir, size, "%splthook-benchmark-%lu-%lu", tmp,
+             (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
+    if (!CreateDirectoryA(dir, NULL)) {
+        fail(dir, last_error());
+    }
+}
+
+static void remove_dir(const char *dir)
+{
+    RemoveDirectoryA(dir);
+}
+
+static void collect_objects(list_t *objects)
+{
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    MODULEENTRY32 module;
+
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        fail("cannot list the loaded modules", last_error());
+    }
+    module.dwSize = sizeof(module);
+    if (Module32First(snapshot, &module)) {
+        do {
+            list_add(objects, module.modBaseAddr);
+        } while (Module32Next(snapshot, &module));
+    }
+    CloseHandle(snapshot);
+}
+
+static void host_name(char *buf, size_t size)
+{
+    DWORD len = (DWORD)size;
+    if (!GetComputerNameA(buf, &len)) {
+        buf[0] = '\0';
+    }
+}
+
+static long cpu_count(void)
+{
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return (long)info.dwNumberOfProcessors;
+}
+
+#else /* _WIN32 */
 
 static uint64_t clock_ns(clockid_t id)
 {
@@ -127,6 +272,110 @@ static uint64_t cpu_ns(void)
 {
     return clock_ns(CLOCK_PROCESS_CPUTIME_ID);
 }
+
+static void *lib_open(const char *path)
+{
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (handle == NULL) {
+        fail("dlopen failed", dlerror());
+    }
+    return handle;
+}
+
+static void *lib_symbol(void *handle, const char *name)
+{
+    void *address = dlsym(handle, name);
+    if (address == NULL) {
+        fail("dlsym failed", dlerror());
+    }
+    return address;
+}
+
+static void lib_close(void *handle)
+{
+    dlclose(handle);
+}
+
+static void copy_file(const char *from, const char *to)
+{
+    char buf[65536];
+    int in = open(from, O_RDONLY), out;
+    ssize_t n;
+
+    if (in < 0) {
+        fail("cannot open", from);
+    }
+    out = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+    if (out < 0) {
+        fail("cannot create", to);
+    }
+    while ((n = read(in, buf, sizeof(buf))) > 0) {
+        if (write(out, buf, (size_t)n) != n) {
+            fail("cannot write", to);
+        }
+    }
+    if (n < 0) {
+        fail("cannot read", from);
+    }
+    close(in);
+    close(out);
+}
+
+static void remove_file(const char *path)
+{
+    unlink(path);
+}
+
+static void make_temp_dir(char *dir, size_t size)
+{
+    const char *tmp = getenv("TMPDIR");
+    snprintf(dir, size, "%s/plthook-benchmark-XXXXXX", tmp ? tmp : "/tmp");
+    if (mkdtemp(dir) == NULL) {
+        fail("cannot create a temporary directory", strerror(errno));
+    }
+}
+
+static void remove_dir(const char *dir)
+{
+    rmdir(dir);
+}
+
+#ifdef __APPLE__
+static void collect_objects(list_t *objects)
+{
+    uint32_t i, n = _dyld_image_count();
+    for (i = 0; i < n; i++) {
+        list_add(objects, (void *)_dyld_get_image_header(i));
+    }
+}
+#else
+static int collect_object(struct dl_phdr_info *info, size_t size, void *data)
+{
+    (void)size;
+    /* the program headers are inside the object */
+    list_add(data, (void *)info->dlpi_phdr);
+    return 0;
+}
+
+static void collect_objects(list_t *objects)
+{
+    dl_iterate_phdr(collect_object, objects);
+}
+#endif
+
+static void host_name(char *buf, size_t size)
+{
+    if (gethostname(buf, size - 1) != 0) {
+        buf[0] = '\0';
+    }
+}
+
+static long cpu_count(void)
+{
+    return sysconf(_SC_NPROCESSORS_ONLN);
+}
+
+#endif /* _WIN32 */
 
 /* ------------------------------------------------------------------------ */
 /* runner                                                                   */
@@ -282,29 +531,6 @@ static int bench_open_all(void *arg)
 /* ------------------------------------------------------------------------ */
 /* loaded objects and library copies                                        */
 
-#ifdef __APPLE__
-static void collect_objects(list_t *objects)
-{
-    uint32_t i, n = _dyld_image_count();
-    for (i = 0; i < n; i++) {
-        list_add(objects, (void *)_dyld_get_image_header(i));
-    }
-}
-#else
-static int collect_object(struct dl_phdr_info *info, size_t size, void *data)
-{
-    (void)size;
-    /* the program headers are inside the object */
-    list_add(data, (void *)info->dlpi_phdr);
-    return 0;
-}
-
-static void collect_objects(list_t *objects)
-{
-    dl_iterate_phdr(collect_object, objects);
-}
-#endif
-
 /* The loaded objects plthook can open (not e.g. the vDSO on Linux). */
 static size_t openable_objects(list_t *objects)
 {
@@ -320,33 +546,10 @@ static size_t openable_objects(list_t *objects)
             list_add(objects, all.items[i]);
         }
     }
+    fprintf(stderr, "open_all: %lu of the %lu loaded objects can be opened\n",
+            (unsigned long)objects->len, (unsigned long)all.len);
     free(all.items);
     return objects->len;
-}
-
-static void copy_file(const char *from, const char *to)
-{
-    char buf[65536];
-    int in = open(from, O_RDONLY), out;
-    ssize_t n;
-
-    if (in < 0) {
-        fail("cannot open", from);
-    }
-    out = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0700);
-    if (out < 0) {
-        fail("cannot create", to);
-    }
-    while ((n = read(in, buf, sizeof(buf))) > 0) {
-        if (write(out, buf, (size_t)n) != n) {
-            fail("cannot write", to);
-        }
-    }
-    if (n < 0) {
-        fail("cannot read", from);
-    }
-    close(in);
-    close(out);
 }
 
 typedef struct {
@@ -370,13 +573,11 @@ static void load_copies(const char *library, size_t count)
         if (path == NULL) {
             fail("out of memory", NULL);
         }
-        snprintf(path, sizeof(copies.dir) + 32, "%s/lib%zu.so", copies.dir, copies.handles.len);
+        snprintf(path, sizeof(copies.dir) + 32, "%s/lib%lu" LIBRARY_SUFFIX, copies.dir,
+                 (unsigned long)copies.handles.len);
         list_add(&copies.paths, path);
         copy_file(library, path);
-        handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        if (handle == NULL) {
-            fail("dlopen failed", dlerror());
-        }
+        handle = lib_open(path);
         list_add(&copies.handles, handle);
     }
 }
@@ -386,9 +587,9 @@ static void unload_copies(void)
     size_t i;
     for (i = 0; i < copies.paths.len; i++) {
         if (i < copies.handles.len) {
-            dlclose(copies.handles.items[i]);
+            lib_close(copies.handles.items[i]);
         }
-        unlink(copies.paths.items[i]);
+        remove_file(copies.paths.items[i]);
         free(copies.paths.items[i]);
     }
     free(copies.handles.items);
@@ -396,7 +597,7 @@ static void unload_copies(void)
     memset(&copies.paths, 0, sizeof(copies.paths));
     memset(&copies.handles, 0, sizeof(copies.handles));
     if (copies.dir[0] != '\0') {
-        rmdir(copies.dir);
+        remove_dir(copies.dir);
         copies.dir[0] = '\0';
     }
 }
@@ -416,7 +617,7 @@ static void print_table(void)
                r->name, (unsigned long long)r->iterations, r->real_median / d,
                r->real_min / d, r->real_max / d, r->cpu_median / d, r->unit->name);
         if (r->objects) {
-            printf("  (%zu objects)", r->objects);
+            printf("  (%lu objects)", (unsigned long)r->objects);
         }
         printf("\n");
     }
@@ -432,13 +633,13 @@ static void write_json(const char *path, const char *executable)
     if (fp == NULL) {
         fail("cannot create", path);
     }
-    gethostname(host, sizeof(host) - 1);
+    host_name(host, sizeof(host));
     strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", gmtime(&t));
     fprintf(fp, "{\n  \"context\": {\n");
     fprintf(fp, "    \"date\": \"%s\",\n", date);
     fprintf(fp, "    \"host_name\": \"%s\",\n", host);
     fprintf(fp, "    \"executable\": \"%s\",\n", executable);
-    fprintf(fp, "    \"num_cpus\": %ld,\n", sysconf(_SC_NPROCESSORS_ONLN));
+    fprintf(fp, "    \"num_cpus\": %ld,\n", cpu_count());
     fprintf(fp, "    \"library_build_type\": \"release\"\n");
     fprintf(fp, "  },\n  \"benchmarks\": [\n");
     for (i = 0; i < num_results; i++) {
@@ -457,7 +658,7 @@ static void write_json(const char *path, const char *executable)
         fprintf(fp, "      \"real_time_min\": %.3f,\n", r->real_min / d);
         fprintf(fp, "      \"real_time_max\": %.3f", r->real_max / d);
         if (r->objects) {
-            fprintf(fp, ",\n      \"objects\": %zu", r->objects);
+            fprintf(fp, ",\n      \"objects\": %lu", (unsigned long)r->objects);
         }
         fprintf(fp, "\n    }%s\n", i + 1 < num_results ? "," : "");
     }
@@ -467,11 +668,38 @@ static void write_json(const char *path, const char *executable)
     }
 }
 
+static void write_markdown(const char *path)
+{
+    FILE *fp = fopen(path, "w");
+    size_t i;
+
+    if (fp == NULL) {
+        fail("cannot create", path);
+    }
+    fprintf(fp, "| case | median | min | max | cpu | unit | iterations | objects |\n");
+    fprintf(fp, "|---|--:|--:|--:|--:|---|--:|--:|\n");
+    for (i = 0; i < num_results; i++) {
+        const result_t *r = &results[i];
+        double d = r->unit->divisor;
+        fprintf(fp, "| `%s` | %.3f | %.3f | %.3f | %.3f | %s | %llu | ",
+                r->name, r->real_median / d, r->real_min / d, r->real_max / d,
+                r->cpu_median / d, r->unit->name, (unsigned long long)r->iterations);
+        if (r->objects) {
+            fprintf(fp, "%lu |\n", (unsigned long)r->objects);
+        } else {
+            fprintf(fp, " |\n");
+        }
+    }
+    if (fclose(fp) != 0) {
+        fail("cannot write", path);
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 
 static void usage(const char *arg0)
 {
-    fprintf(stderr, "Usage: %s [-l LIBRARY] [-n COUNTS] [-r REPETITIONS] [-t MILLISECONDS] [-f FILTER] [-o FILE]\n", arg0);
+    fprintf(stderr, "Usage: %s [-l LIBRARY] [-n COUNTS] [-r REPETITIONS] [-t MILLISECONDS] [-f FILTER] [-o FILE] [-m FILE]\n", arg0);
     exit(1);
 }
 
@@ -490,11 +718,12 @@ static unsigned long parse_number(const char *text, unsigned long max, const cha
 
 int main(int argc, char **argv)
 {
-    const char *library = "./libtest.so";
+    const char *library = DEFAULT_LIBRARY;
     const char *count_list = "0,64,256,1024";
     unsigned long counts[MAX_COUNTS];
     size_t num_counts = 0, c;
     const char *output = NULL;
+    const char *markdown = NULL;
     const char *p;
     void *handle, *address;
     plthook_t *executable, *lib;
@@ -513,6 +742,7 @@ int main(int argc, char **argv)
         case 't': min_time_ns = parse_number(value, 3600000, argv[0]) * 1000000ull; break;
         case 'f': filter = value; break;
         case 'o': output = value; break;
+        case 'm': markdown = value; break;
         default: usage(argv[0]);
         }
     }
@@ -536,14 +766,8 @@ int main(int argc, char **argv)
         num_counts++;
     }
 
-    handle = dlopen(library, RTLD_NOW | RTLD_LOCAL);
-    if (handle == NULL) {
-        fail("dlopen failed", dlerror());
-    }
-    address = dlsym(handle, "strtod_cdecl");
-    if (address == NULL) {
-        fail("dlsym failed", dlerror());
-    }
+    handle = lib_open(library);
+    address = lib_symbol(handle, "strtod_cdecl");
 
     if (selected("open/executable")) {
         run_case("open/executable", &unit_us, bench_open_executable, NULL);
@@ -592,12 +816,8 @@ int main(int argc, char **argv)
 
     if (selected("open_all/")) {
         list_t objects = {NULL, 0, 0};
-        const char *tmp = getenv("TMPDIR");
 
-        snprintf(copies.dir, sizeof(copies.dir), "%s/plthook-benchmark-XXXXXX", tmp ? tmp : "/tmp");
-        if (mkdtemp(copies.dir) == NULL) {
-            fail("cannot create a temporary directory", strerror(errno));
-        }
+        make_temp_dir(copies.dir, sizeof(copies.dir));
         atexit(unload_copies);
         for (c = 0; c < num_counts; c++) {
             char name[64];
@@ -612,10 +832,13 @@ int main(int argc, char **argv)
         unload_copies();
     }
 
-    dlclose(handle);
+    lib_close(handle);
     print_table();
     if (output != NULL) {
         write_json(output, argv[0]);
+    }
+    if (markdown != NULL) {
+        write_markdown(markdown);
     }
     return 0;
 }

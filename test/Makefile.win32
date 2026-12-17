@@ -18,5 +18,17 @@ check: libtest.dll testprog.exe
 	.\testprog.exe open
 	.\testprog.exe open_by_handle
 
+# Benchmarks of the public API (see benchmark.c), built with optimization.
+# BENCH_ARGS passes options, e.g. nmake /f Makefile.win32 bench BENCH_ARGS="-n 0,64 -r 3".
+BENCH_CFLAGS = /O2 /MD
+BENCH_ARGS =
+
+benchmark.exe: benchmark.c ../plthook_win32.c ../plthook.h
+	cl /nologo $(WARN_CFLAGS) $(BENCH_CFLAGS) /Febenchmark -I.. benchmark.c ..\plthook_win32.c
+
+bench: libtest.dll benchmark.exe
+	.\benchmark.exe -l .\libtest.dll -o benchmark.json -m benchmark.md $(BENCH_ARGS)
+
 clean:
 	del libtest.dll libtest.exp libtest.lib libtest.obj plthook_win32.obj testprog.exe testprog.obj
+	-del benchmark.exe benchmark.obj benchmark.json benchmark.md 2>NUL
