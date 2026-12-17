@@ -117,8 +117,20 @@ jobs:
         # outside the history: the action only commits its data.js and index.html
         path: results
 
+    # A re-run of failed jobs runs this job again with every result of the
+    # run, and the action appends a result even if its commit is stored.
+    - name: Find the results already stored
+      id: stored
+      run: |
+        for os in ubuntu-latest macos-latest windows-latest; do
+          if grep -qs "\"$GITHUB_SHA\"" "benchmark/$os/data.js"; then
+            echo "$os=true" >> "$GITHUB_OUTPUT"
+            echo "benchmark/$os already has the results of $GITHUB_SHA"
+          fi
+        done
+
     - name: Store the results (ubuntu-latest)
-      if: ${{ hashFiles('results/benchmark-ubuntu-latest/benchmark.json') != '' }}
+      if: ${{ hashFiles('results/benchmark-ubuntu-latest/benchmark.json') != '' && steps.stored.outputs['ubuntu-latest'] != 'true' }}
       uses: benchmark-action/github-action-benchmark@v1
       with:
         name: plthook (ubuntu-latest)
@@ -130,7 +142,7 @@ jobs:
         auto-push: false
 
     - name: Store the results (macos-latest)
-      if: ${{ hashFiles('results/benchmark-macos-latest/benchmark.json') != '' }}
+      if: ${{ hashFiles('results/benchmark-macos-latest/benchmark.json') != '' && steps.stored.outputs['macos-latest'] != 'true' }}
       uses: benchmark-action/github-action-benchmark@v1
       with:
         name: plthook (macos-latest)
@@ -142,7 +154,7 @@ jobs:
         auto-push: false
 
     - name: Store the results (windows-latest)
-      if: ${{ hashFiles('results/benchmark-windows-latest/benchmark.json') != '' }}
+      if: ${{ hashFiles('results/benchmark-windows-latest/benchmark.json') != '' && steps.stored.outputs['windows-latest'] != 'true' }}
       uses: benchmark-action/github-action-benchmark@v1
       with:
         name: plthook (windows-latest)
