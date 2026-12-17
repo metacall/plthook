@@ -70,6 +70,9 @@ jobs:
         # frontend cannot run (SIGILL). Use the baseline amd64 builds.
         sudo sed -i '/Architecture-Variants/d' /etc/apt/apt.conf.d/*
         sudo apt update
+        # An image may already have the amd64v3 libc6 of the current version,
+        # which apt keeps; valgrind needs it to match the baseline libc6-dbg.
+        sudo apt install -y --reinstall libc6
         sudo apt install -y gcc-multilib libc6-dbg valgrind clang
         sudo dpkg --add-architecture i386
         sudo apt update
