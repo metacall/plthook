@@ -531,9 +531,24 @@ static int bench_open_all(void *arg)
 /* ------------------------------------------------------------------------ */
 /* loaded objects and library copies                                        */
 
-/* The loaded objects plthook can open (not e.g. the vDSO on Linux). */
+static int contains(const list_t *list, const void *item)
+{
+    size_t i;
+    for (i = 0; i < list->len; i++) {
+        if (list->items[i] == item) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The loaded objects plthook can open (not e.g. the vDSO on Linux). Why an
+ * object cannot be opened is printed once per object.
+ */
 static size_t openable_objects(list_t *objects)
 {
+    static list_t reported = {NULL, 0, 0};
     list_t all = {NULL, 0, 0};
     size_t i;
 
@@ -544,6 +559,9 @@ static size_t openable_objects(list_t *objects)
         if (plthook_open_by_address(&plthook, all.items[i]) == 0) {
             plthook_close(plthook);
             list_add(objects, all.items[i]);
+        } else if (!contains(&reported, all.items[i])) {
+            fprintf(stderr, "open_all: cannot open the object at %p: %s\n", all.items[i], plthook_error());
+            list_add(&reported, all.items[i]);
         }
     }
     fprintf(stderr, "open_all: %lu of the %lu loaded objects can be opened\n",
