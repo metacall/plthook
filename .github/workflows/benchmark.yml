@@ -11,6 +11,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+# The history of the results is kept in the gh-pages branch, one directory per
+# platform (benchmark/<os>/data.js), with the charts in benchmark/<os>/index.html.
+env:
+  HISTORY_BRANCH: gh-pages
+
 jobs:
   benchmark:
     name: Benchmark (${{ matrix.os }})
@@ -51,3 +59,99 @@ jobs:
           test/benchmark.json
           test/benchmark.md
         if-no-files-found: error
+
+    # On pull requests, compare with the last results of master in the history,
+    # without storing anything: a case more than 2x slower is flagged.
+    - name: Check for a benchmark history
+      id: history
+      if: github.event_name == 'pull_request'
+      shell: bash
+      run: |
+        if git ls-remote --exit-code --heads origin "$HISTORY_BRANCH" > /dev/null; then
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Compare with the benchmark history of master
+      if: steps.history.outputs.exists == 'true'
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: plthook (${{ matrix.os }})
+        tool: googlecpp
+        output-file-path: test/benchmark.json
+        gh-pages-branch: ${{ env.HISTORY_BRANCH }}
+        benchmark-data-dir-path: benchmark/${{ matrix.os }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        auto-push: false
+        summary-always: true
+        comment-on-alert: false
+        alert-threshold: '200%'
+        fail-on-alert: false
+
+  publish:
+    name: Publish the benchmarks
+    needs: benchmark
+    # Store the results that are available even if a benchmark failed
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Check out the benchmark history
+      run: |
+        if git ls-remote --exit-code --heads origin "$HISTORY_BRANCH" > /dev/null; then
+          git fetch origin "$HISTORY_BRANCH:$HISTORY_BRANCH"
+          git switch "$HISTORY_BRANCH"
+        else
+          # first run: start the history in an empty branch
+          git switch --orphan "$HISTORY_BRANCH"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --allow-empty -m "Start the benchmark history of plthook."
+        fi
+
+    - name: Download the results
+      uses: actions/download-artifact@v4
+      with:
+        pattern: benchmark-*
+        # outside the history: the action only commits its data.js and index.html
+        path: results
+
+    - name: Store the results (ubuntu-latest)
+      if: ${{ hashFiles('results/benchmark-ubuntu-latest/benchmark.json') != '' }}
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: plthook (ubuntu-latest)
+        tool: googlecpp
+        output-file-path: results/benchmark-ubuntu-latest/benchmark.json
+        gh-pages-branch: ${{ env.HISTORY_BRANCH }}
+        benchmark-data-dir-path: benchmark/ubuntu-latest
+        skip-fetch-gh-pages: true
+        auto-push: false
+
+    - name: Store the results (macos-latest)
+      if: ${{ hashFiles('results/benchmark-macos-latest/benchmark.json') != '' }}
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: plthook (macos-latest)
+        tool: googlecpp
+        output-file-path: results/benchmark-macos-latest/benchmark.json
+        gh-pages-branch: ${{ env.HISTORY_BRANCH }}
+        benchmark-data-dir-path: benchmark/macos-latest
+        skip-fetch-gh-pages: true
+        auto-push: false
+
+    - name: Store the results (windows-latest)
+      if: ${{ hashFiles('results/benchmark-windows-latest/benchmark.json') != '' }}
+      uses: benchmark-action/github-action-benchmark@v1
+      with:
+        name: plthook (windows-latest)
+        tool: googlecpp
+        output-file-path: results/benchmark-windows-latest/benchmark.json
+        gh-pages-branch: ${{ env.HISTORY_BRANCH }}
+        benchmark-data-dir-path: benchmark/windows-latest
+        skip-fetch-gh-pages: true
+        auto-push: false
+
+    - name: Push the history
+      run: git push origin "$HISTORY_BRANCH"
