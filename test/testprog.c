@@ -749,17 +749,18 @@ RELRO) is opened, and hooks a function in each of them and in libtest.
 #include <link.h>
 #endif
 
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
 typedef struct {
     unsigned long start;
     unsigned long end;
     int prot;
 } prot_region_t;
 
-/* the memory regions, read once per pass: nothing changes them meanwhile */
+/* the memory regions, read once per pass: nothing changes them meanwhile;
+   macOS and Haiku ask for the region of each address instead */
 static prot_region_t *prot_regions;
 static size_t prot_num_regions;
 
-#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
 static void prot_add_region(unsigned long start, unsigned long end, int prot)
 {
     static size_t capacity;
@@ -780,7 +781,9 @@ static void prot_add_region(unsigned long start, unsigned long end, int prot)
 
 static void prot_read_regions(void)
 {
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
     prot_num_regions = 0;
+#endif
 #if defined(PROT_TEST_MAPS)
     {
         FILE *fp = fopen(PROT_TEST_MAPS, "r");

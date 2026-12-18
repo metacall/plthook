@@ -1,7 +1,7 @@
 #ifndef LISTTEST_H
 #define LISTTEST_H 1
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__CYGWIN__)
 #ifdef LIBTEST_DLL
 #define LIBTESTAPI __declspec(dllexport)
 #else
