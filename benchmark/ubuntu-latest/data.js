@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797494861555,
+  "lastUpdate": 1797578098676,
   "repoUrl": "https://github.com/metacall/plthook",
   "entries": {
     "plthook (ubuntu-latest)": [
@@ -180,6 +180,96 @@ window.BENCHMARK_DATA = {
             "value": 5241.077,
             "unit": "ms/iter",
             "extra": "iterations: 1\ncpu: 5240.677 ms\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "committer": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "distinct": true,
+          "id": "5f5e38320ca2d239604628d6824e4899da3e4dab",
+          "message": "osx: scan only the memory regions of the slots when opening an image.\n\nset_mem_prot walked every region of the process with vm_region_64 from\naddress 0 to keep the ones overlapping [start, end) of the slots, so\neach open was linear in the regions of the process and opening N images\nquadratic. Start at start, where vm_region_64 returns the region that\ncontains it or the next one, and stop at the first region past end. The\nregions kept are the same.",
+          "timestamp": "2026-12-18T06:50:15+01:00",
+          "tree_id": "20cbc2a519bab866dd61711157acafddd6485442",
+          "url": "https://github.com/metacall/plthook/commit/5f5e38320ca2d239604628d6824e4899da3e4dab"
+        },
+        "date": 1797578098667,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "open/executable",
+            "value": 21.139,
+            "unit": "us/iter",
+            "extra": "iterations: 4675\ncpu: 21.139 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_handle",
+            "value": 20.817,
+            "unit": "us/iter",
+            "extra": "iterations: 4836\ncpu: 20.816 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_address",
+            "value": 20.828,
+            "unit": "us/iter",
+            "extra": "iterations: 4810\ncpu: 20.828 us\nthreads: 1"
+          },
+          {
+            "name": "enum/executable",
+            "value": 164.791,
+            "unit": "ns/iter",
+            "extra": "iterations: 611140\ncpu: 164.792 ns\nthreads: 1"
+          },
+          {
+            "name": "enum/library",
+            "value": 20.922,
+            "unit": "ns/iter",
+            "extra": "iterations: 4837651\ncpu: 20.921 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/first",
+            "value": 5330.707,
+            "unit": "ns/iter",
+            "extra": "iterations: 18801\ncpu: 5328.412 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/last",
+            "value": 5652.116,
+            "unit": "ns/iter",
+            "extra": "iterations: 17685\ncpu: 5651.006 ns\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:0",
+            "value": 0.093,
+            "unit": "ms/iter",
+            "extra": "iterations: 1077\ncpu: 0.093 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:64",
+            "value": 14.881,
+            "unit": "ms/iter",
+            "extra": "iterations: 7\ncpu: 14.879 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:256",
+            "value": 213.453,
+            "unit": "ms/iter",
+            "extra": "iterations: 1\ncpu: 213.428 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:1024",
+            "value": 3409.027,
+            "unit": "ms/iter",
+            "extra": "iterations: 1\ncpu: 3408.87 ms\nthreads: 1"
           }
         ]
       }
