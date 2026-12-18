@@ -2,11 +2,12 @@
  *
  * plthook_elf.c -- implementation of plthook for ELF format
  *
- * URL: https://github.com/kubo/plthook
+ * URL: https://github.com/metacall/plthook
  *
  * ------------------------------------------------------
  *
  * Copyright 2013-2019 Kubo Takehiro <kubo@jiubao.org>
+ * Copyright 2024-2027 Vicente Eduardo Ferrer Garcia <vic798@gmail.com>
  *
  * Redistribution and use in source and binary forms, with or without modification, are
  * permitted provided that the following conditions are met:
