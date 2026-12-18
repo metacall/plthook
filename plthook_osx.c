@@ -1202,7 +1202,7 @@ static int set_mem_prot(plthook_t *plthook)
     size_t start = (size_t)-1;
     size_t end = 0;
     mach_port_t task = mach_task_self();
-    vm_address_t vm_addr = 0;
+    vm_address_t vm_addr;
     vm_size_t vm_size;
     vm_region_basic_info_data_64_t info;
     mach_msg_type_number_t info_count = VM_REGION_BASIC_INFO_COUNT_64;
@@ -1219,8 +1219,15 @@ static int set_mem_prot(plthook_t *plthook)
     }
     end++;
 
+    /* Only the regions of [start, end) are kept: vm_region_64 starts at the
+     * region containing start (or the next one), and the scan stops at the
+     * first region past end instead of walking the whole address space. */
+    vm_addr = (vm_address_t)start;
     while (vm_region_64(task, &vm_addr, &vm_size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &info_count, &object) == KERN_SUCCESS) {
         mem_prot_t mem_prot = {vm_addr, vm_addr + vm_size, info.protection & (PROT_READ | PROT_WRITE | PROT_EXEC)};
+        if (mem_prot.start >= end) {
+            break;
+        }
         if (mem_prot.prot != 0 && mem_prot.start < end && start < mem_prot.end) {
             plthook->mem_prot[idx++] = mem_prot;
             if (idx == NUM_MEM_PROT) {
