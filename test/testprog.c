@@ -731,11 +731,11 @@ RELRO) is opened, and hooks a function in each of them and in libtest.
 #include <sys/types.h>
 #include <unistd.h>
 #if defined(PROT_TEST_KINFO)
-#include <sys/user.h>
 #ifdef __NetBSD__
 #include <sys/sysctl.h>
 #include <util.h>
 #else
+#include <sys/user.h>
 #include <libutil.h>
 #endif
 #elif defined(PROT_TEST_MACH)
@@ -759,6 +759,7 @@ typedef struct {
 static prot_region_t *prot_regions;
 static size_t prot_num_regions;
 
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
 static void prot_add_region(unsigned long start, unsigned long end, int prot)
 {
     static size_t capacity;
@@ -775,6 +776,7 @@ static void prot_add_region(unsigned long start, unsigned long end, int prot)
     prot_regions[prot_num_regions].prot = prot;
     prot_num_regions++;
 }
+#endif
 
 static void prot_read_regions(void)
 {

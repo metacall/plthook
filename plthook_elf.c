@@ -1123,10 +1123,11 @@ static int plthook_open_real(plthook_t **plthook_out, struct link_map *lmap)
 #if defined __linux__
     plthook.plt_addr_base = (uintptr_t)lmap->l_addr;
 #if defined __riscv
-    const Elf_Ehdr *ehdr = (const Elf_Ehdr*)lmap->l_addr;
-    if (ehdr->e_type == ET_DYN) {
-        dyn_addr_base = (uintptr_t)lmap->l_addr;
-    }
+    /* the loader does not relocate the dynamic section, whose addresses are
+       relative to l_addr, which is 0 in an executable that is not PIE (do
+       not read the ELF header at l_addr: it is not there in every object,
+       e.g. the vDSO of QEMU) */
+    dyn_addr_base = (uintptr_t)lmap->l_addr;
 #endif
 #if defined __ANDROID__ || defined __UCLIBC__
     dyn_addr_base = (uintptr_t)lmap->l_addr;

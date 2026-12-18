@@ -36,6 +36,7 @@
  */
 #include <stdio.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <windows.h>
 #include <dbghelp.h>

@@ -48,6 +48,8 @@ run_make() {
 kick_cmd() {
   cp testprog $SYSROOT/usr/bin
   cp libtest.so $SYSROOT/usr/lib
+  # the libraries of the prot test, opened by a path relative to the root
+  cp libtest_prot.so libtest_norelro.so $SYSROOT/
   cd $SYSROOT
   shift
   sudo chroot . ./usr/bin/testprog "$@"

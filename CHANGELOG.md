@@ -75,6 +75,11 @@ gathered several months of work.
   (found in [#29] by [asymingt]).
 - *2026-12-18* **macOS:** images with more than 8 segments, such as `libobjc`, failed with
   "Too many segments".
+- *2026-12-18* **Linux riscv:** `plthook_open*()` read the ELF header at the load
+  bias of the object, which crashed on an object whose header is not there, such
+  as the vDSO of QEMU.
+- *2026-12-18* **Cygwin:** `plthook_win32.c` did not build, for want of
+  `<stdint.h>`.
 - *2026-12-16* Implicit conversions that could change a value, in every backend, found by
   building with `-Wconversion` ([#34]).
 
