@@ -41,6 +41,7 @@
 #endif
 #include <stdio.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
@@ -281,6 +282,11 @@ typedef struct mem_prot_iter mem_prot_iter_t;
 static int mem_prot_begin(mem_prot_iter_t *iter);
 static int mem_prot_next(mem_prot_iter_t *iter, mem_prot_t *mem_prot);
 static void mem_prot_end(mem_prot_iter_t *iter);
+#if (defined __linux__ && !defined __ANDROID__ && !defined __UCLIBC__) || defined __FreeBSD__ || defined __NetBSD__
+/* dl_phdr_info has dlpi_adds and dlpi_subs (glibc, musl, FreeBSD, NetBSD) */
+#define PLTHOOK_MEM_PROT_SNAPSHOT
+static int mem_prot_snapshot_find(plthook_t *plthook, size_t start, size_t end);
+#endif
 
 static int plthook_open_real(plthook_t **plthook_out, struct link_map *lmap);
 static int plthook_set_mem_prot(plthook_t *plthook);
@@ -1307,6 +1313,11 @@ static int plthook_set_mem_prot(plthook_t *plthook)
     }
     end++;
 
+#ifdef PLTHOOK_MEM_PROT_SNAPSHOT
+    if (mem_prot_snapshot_find(plthook, start, end) == 0) {
+        return 0;
+    }
+#endif
     if (mem_prot_begin(&iter) != 0) {
         return PLTHOOK_INTERNAL_ERROR;
     }
@@ -1318,6 +1329,138 @@ static int plthook_set_mem_prot(plthook_t *plthook)
     mem_prot_end(&iter);
     return 0;
 }
+
+#ifdef PLTHOOK_MEM_PROT_SNAPSHOT
+/*
+ * Reading every memory region of the process on each open makes opening N
+ * objects quadratic. Instead, the regions are read once into a snapshot,
+ * sorted by address, which each open searches for the regions of its slots.
+ *
+ * The protection of the slots changes when the loader maps, relocates or
+ * unmaps objects, which is what dlpi_adds and dlpi_subs count, so the snapshot
+ * is read again when they change, and when it has no region for the slots of
+ * an object (e.g. one mapped without dlopen). A change made with mprotect
+ * between two opens, without a dlopen or dlclose in between, is not seen.
+ *
+ * Like the error message, the snapshot is global: opening objects from
+ * several threads at the same time is not supported.
+ */
+typedef struct {
+    mem_prot_t *regions;
+    size_t num;
+    size_t capacity;
+    unsigned long long adds;
+    unsigned long long subs;
+    int valid;
+} mem_prot_snapshot_t;
+
+static mem_prot_snapshot_t mem_prot_snapshot;
+
+static int dl_iterate_counters_cb(struct dl_phdr_info *info, size_t size, void *data)
+{
+    unsigned long long *counters = (unsigned long long *)data;
+    if (size < offsetof(struct dl_phdr_info, dlpi_subs) + sizeof(info->dlpi_subs)) {
+        return -1; /* the loader does not provide them */
+    }
+    counters[0] = info->dlpi_adds;
+    counters[1] = info->dlpi_subs;
+    return 1; /* the counters are the same in every entry */
+}
+
+static int mem_prot_compare(const void *a, const void *b)
+{
+    const mem_prot_t *x = (const mem_prot_t *)a;
+    const mem_prot_t *y = (const mem_prot_t *)b;
+    return (x->start > y->start) - (x->start < y->start);
+}
+
+static int mem_prot_snapshot_read(void)
+{
+    mem_prot_snapshot_t *snap = &mem_prot_snapshot;
+    mem_prot_iter_t iter;
+    mem_prot_t mem_prot;
+    int sorted = 1;
+
+    snap->valid = 0;
+    snap->num = 0;
+    if (mem_prot_begin(&iter) != 0) {
+        return -1;
+    }
+    while (mem_prot_next(&iter, &mem_prot) == 0) {
+        if (mem_prot.prot == 0) {
+            continue;
+        }
+        if (snap->num == snap->capacity) {
+            size_t capacity = snap->capacity ? snap->capacity * 2 : 256;
+            mem_prot_t *regions = (mem_prot_t *)realloc(snap->regions, sizeof(mem_prot_t) * capacity);
+            if (regions == NULL) {
+                mem_prot_end(&iter);
+                return -1;
+            }
+            snap->regions = regions;
+            snap->capacity = capacity;
+        }
+        if (snap->num > 0 && snap->regions[snap->num - 1].start > mem_prot.start) {
+            sorted = 0;
+        }
+        snap->regions[snap->num++] = mem_prot;
+    }
+    mem_prot_end(&iter);
+    if (!sorted) {
+        qsort(snap->regions, snap->num, sizeof(mem_prot_t), mem_prot_compare);
+    }
+    snap->valid = 1;
+    return 0;
+}
+
+/* Returns 0 when the regions of [start, end) are set from the snapshot, or -1
+ * when the snapshot cannot be used and the regions must be read directly. */
+static int mem_prot_snapshot_find(plthook_t *plthook, size_t start, size_t end)
+{
+    mem_prot_snapshot_t *snap = &mem_prot_snapshot;
+    unsigned long long counters[2];
+    int read = 0;
+
+    if (dl_iterate_phdr(dl_iterate_counters_cb, counters) != 1) {
+        return -1;
+    }
+    if (!snap->valid || snap->adds != counters[0] || snap->subs != counters[1]) {
+        if (mem_prot_snapshot_read() != 0) {
+            return -1;
+        }
+        snap->adds = counters[0];
+        snap->subs = counters[1];
+        read = 1;
+    }
+    for (;;) {
+        size_t lo = 0;
+        size_t hi = snap->num;
+        size_t i;
+        int idx = 0;
+
+        /* the first region that ends after start */
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            if (snap->regions[mid].end <= start) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        for (i = lo; i < snap->num && snap->regions[i].start < end && idx < NUM_MEM_PROT; i++) {
+            plthook->mem_prot[idx++] = snap->regions[i];
+        }
+        if (idx > 0 || read) {
+            return 0;
+        }
+        /* no region for the slots: the snapshot is older than the object */
+        if (mem_prot_snapshot_read() != 0) {
+            return -1;
+        }
+        read = 1;
+    }
+}
+#endif
 
 static int plthook_get_mem_prot(plthook_t *plthook, void *addr)
 {
