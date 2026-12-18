@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797611523579,
+  "lastUpdate": 1797614517238,
   "repoUrl": "https://github.com/metacall/plthook",
   "entries": {
     "plthook (ubuntu-latest)": [
@@ -360,6 +360,96 @@ window.BENCHMARK_DATA = {
             "value": 8.05,
             "unit": "ms/iter",
             "extra": "iterations: 13\ncpu: 8.049 ms\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "committer": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "distinct": true,
+          "id": "31fc2dbbc8c5305a31b39d6bcaddbefe2c0876c9",
+          "message": "test: build the prot test on macOS, Haiku and Cygwin.\n\nThe list of memory regions is only read on Linux and the BSDs, and\nmacOS and Haiku ask for the region of each address, so the list was\nunused there. Define it only where it is read.\n\nlibtest on Cygwin exported only the symbol of libtest.def, which lists\nonly the one exported by ordinal: _WIN32 is not defined there, so the\nother symbols were not marked dllexport. Mark them on Cygwin too.",
+          "timestamp": "2026-12-18T17:59:23+01:00",
+          "tree_id": "dec9cc88b58ce127889e52f7abd58eac14b87d81",
+          "url": "https://github.com/metacall/plthook/commit/31fc2dbbc8c5305a31b39d6bcaddbefe2c0876c9"
+        },
+        "date": 1797614517231,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "open/executable",
+            "value": 0.355,
+            "unit": "us/iter",
+            "extra": "iterations: 281109\ncpu: 0.355 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_handle",
+            "value": 0.165,
+            "unit": "us/iter",
+            "extra": "iterations: 591079\ncpu: 0.165 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_address",
+            "value": 0.171,
+            "unit": "us/iter",
+            "extra": "iterations: 593153\ncpu: 0.171 us\nthreads: 1"
+          },
+          {
+            "name": "enum/executable",
+            "value": 155.672,
+            "unit": "ns/iter",
+            "extra": "iterations: 644366\ncpu: 155.666 ns\nthreads: 1"
+          },
+          {
+            "name": "enum/library",
+            "value": 24.577,
+            "unit": "ns/iter",
+            "extra": "iterations: 4187192\ncpu: 24.574 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/first",
+            "value": 5024.293,
+            "unit": "ns/iter",
+            "extra": "iterations: 19712\ncpu: 5023.993 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/last",
+            "value": 5396.406,
+            "unit": "ns/iter",
+            "extra": "iterations: 18636\ncpu: 5396.519 ns\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:0",
+            "value": 0.051,
+            "unit": "ms/iter",
+            "extra": "iterations: 1973\ncpu: 0.051 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:64",
+            "value": 0.468,
+            "unit": "ms/iter",
+            "extra": "iterations: 215\ncpu: 0.468 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:256",
+            "value": 1.798,
+            "unit": "ms/iter",
+            "extra": "iterations: 56\ncpu: 1.798 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:1024",
+            "value": 8.092,
+            "unit": "ms/iter",
+            "extra": "iterations: 13\ncpu: 8.092 ms\nthreads: 1"
           }
         ]
       }
