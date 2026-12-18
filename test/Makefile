@@ -23,6 +23,8 @@ EXEEXT =
 SOEXT = so
 LIBS = -ldl -lm
 PLTHOOK_C = plthook_elf.c
+# the last of -z relro and -z norelro is the one used
+NORELRO_LDFLAGS = -Wl,-z,norelro
 TESTS = run_tests
 KICK_CMD =
 LIBPATH_ENV = LD_LIBRARY_PATH=.
@@ -74,6 +76,7 @@ ifneq (,$(findstring MINGW,$(UNAME_S)))
   EXEEXT = .exe
   SOEXT = dll
   LIBS = -ldbghelp
+  NORELRO_LDFLAGS =
   PLTHOOK_C = plthook_win32.c
   DEF_FILE = libtest.def -Wl,--out-implib=libtest.a
   CFLAGS_WARNING += -Werror
@@ -85,6 +88,7 @@ ifneq (,$(findstring CYGWIN,$(UNAME_S)))
   EXEEXT = .exe
   SOEXT = dll
   LIBS = -ldbghelp
+  NORELRO_LDFLAGS =
   PLTHOOK_C = plthook_win32.c
   DEF_FILE = libtest.def -Wl,--out-implib=libtest.a
   # TODO:
@@ -96,6 +100,7 @@ ifeq ($(UNAME_S),Darwin)
   # OS X
   CFLAGS_SHARED = -shared -fPIC -Wno-deprecated-declarations
   LIBS = -ldl
+  NORELRO_LDFLAGS =
   PLTHOOK_C = plthook_osx.c
   CFLAGS_WARNING += -Werror
   TESTS = run_tests fat_tests
@@ -109,10 +114,25 @@ libtest.$(SOEXT): libtest.c libtest.h
 testprog$(EXEEXT): testprog.c testlazybinding.c ../$(PLTHOOK_C) libtest.h
 	$(CC) $(CFLAGS_EXE) $(CFLAGS) -o testprog$(EXEEXT) -I.. testprog.c testlazybinding.c ../$(PLTHOOK_C) -L. -ltest $(LIBS) $(LDFLAGS)
 
-run_tests: clean libtest.$(SOEXT) testprog$(EXEEXT)
+# a copy of libtest, which the loader takes as another library, and libtest
+# without RELRO, where the protection of the slots differs (see the prot test
+# in testprog.c); Mach-O and PE have no RELRO, and there it is another copy
+libtest_prot.$(SOEXT): libtest.$(SOEXT)
+	cp libtest.$(SOEXT) libtest_prot.$(SOEXT)
+
+ifeq ($(NORELRO_LDFLAGS),)
+libtest_norelro.$(SOEXT): libtest.$(SOEXT)
+	cp libtest.$(SOEXT) libtest_norelro.$(SOEXT)
+else
+libtest_norelro.$(SOEXT): libtest.c libtest.h
+	$(CC) $(CFLAGS_SHARED) $(CFLAGS) $(LIBTEST_CFLAGS) -DLIBTEST_DLL -DLIBTEST_PADDING=4096 -o libtest_norelro.$(SOEXT) libtest.c -lm $(LDFLAGS) $(NORELRO_LDFLAGS)
+endif
+
+run_tests: clean libtest.$(SOEXT) testprog$(EXEEXT) libtest_prot.$(SOEXT) libtest_norelro.$(SOEXT)
 	$(LIBPATH_ENV) $(KICK_CMD) ./testprog$(EXEEXT) open
 	$(LIBPATH_ENV) $(KICK_CMD) ./testprog$(EXEEXT) open_by_handle
 	test "$(SKIP_OPEN_BY_ADDRESS_TEST)" || env $(LIBPATH_ENV) $(KICK_CMD) ./testprog$(EXEEXT) open_by_address
+	$(LIBPATH_ENV) $(KICK_CMD) ./testprog$(EXEEXT) prot ./libtest_prot.$(SOEXT) ./libtest_norelro.$(SOEXT)
 
 check: $(TESTS)
 
@@ -264,6 +284,6 @@ relro_pie_tests_on_valgrind:
 	$(MAKE) run_tests "EXTRA_CFLAGS=-m32 -Wl,-z,relro,-z,now" KICK_CMD=valgrind
 
 clean:
-	$(RM) libtest.$(SOEXT) testprog$(EXEEXT) benchmark$(EXEEXT) benchmark.json benchmark.md
+	$(RM) libtest.$(SOEXT) libtest_prot.$(SOEXT) libtest_norelro.$(SOEXT) testprog$(EXEEXT) benchmark$(EXEEXT) benchmark.json benchmark.md
 	$(RM) testarm64e$(EXEEXT) libtest_*.so testprog_* *.binds arm64e_probe arm64e_probe.c
 	$(RM) $(FAT_SLICES)

@@ -41,3 +41,10 @@ int atoi_dummy(const char *str)
     return atoi(str);
 }
 #endif
+
+#ifdef LIBTEST_PADDING
+/* one more page of .bss: libtest built without RELRO has one page less, and
+   with this one it takes the place of libtest closed before it (see the prot
+   test in testprog.c) */
+char libtest_padding[LIBTEST_PADDING];
+#endif

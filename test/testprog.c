@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* dl_iterate_phdr */
+#endif
 #include <plthook.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -213,7 +216,7 @@ static void test_plthook_enum(plthook_t *plthook, enum_test_data_t *test_data)
 
 static void show_usage(const char *arg0)
 {
-    fprintf(stderr, "Usage: %s (open | open_by_handle | open_by_address)\n", arg0);
+    fprintf(stderr, "Usage: %s (open | open_by_handle | open_by_address | prot LIBRARY LIBRARY_WITHOUT_RELRO)\n", arg0);
 }
 
 static void hook_function_calls_in_executable(enum open_mode open_mode)
@@ -694,6 +697,420 @@ static void test_replace_every_slot(void)
 }
 #endif
 
+/*
+The protection of the slots: plthook keeps the protection of the memory of
+the slots of an object when it is opened, and plthook_replace uses it to make
+read-only slots writable and to restore them. Some platforms take it from a
+snapshot of the memory regions shared between opens, read again when the
+loader maps or unmaps objects. With a stale snapshot, plthook_replace writes
+to a read-only page, or restores a page with the wrong protection.
+
+"prot LIBRARY LIBRARY_WITHOUT_RELRO" checks every slot of every loaded
+object against the protection read here independently, before and after
+LIBRARY (a copy of libtest, which is not loaded yet) is opened with dlopen,
+and after it is closed and LIBRARY_WITHOUT_RELRO (libtest built without
+RELRO) is opened, and hooks a function in each of them and in libtest.
+*/
+#if defined(__linux__) || defined(__ANDROID__)
+#define PROT_TEST_MAPS "/proc/self/maps"
+#elif defined(__FreeBSD__) || defined(__NetBSD__)
+#define PROT_TEST_KINFO
+#elif defined(__APPLE__)
+#define PROT_TEST_MACH
+#elif defined(__HAIKU__)
+#define PROT_TEST_AREA
+#endif
+
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO) || defined(PROT_TEST_MACH) || defined(PROT_TEST_AREA)
+#define PROT_TEST_COMPARE
+#endif
+
+#ifdef PROT_TEST_COMPARE
+#include <stdint.h>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <unistd.h>
+#if defined(PROT_TEST_KINFO)
+#include <sys/user.h>
+#ifdef __NetBSD__
+#include <sys/sysctl.h>
+#include <util.h>
+#else
+#include <libutil.h>
+#endif
+#elif defined(PROT_TEST_MACH)
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <mach-o/dyld.h>
+#elif defined(PROT_TEST_AREA)
+#include <OS.h>
+#endif
+#ifndef PROT_TEST_MACH
+#include <link.h>
+#endif
+
+typedef struct {
+    unsigned long start;
+    unsigned long end;
+    int prot;
+} prot_region_t;
+
+/* the memory regions, read once per pass: nothing changes them meanwhile */
+static prot_region_t *prot_regions;
+static size_t prot_num_regions;
+
+static void prot_add_region(unsigned long start, unsigned long end, int prot)
+{
+    static size_t capacity;
+    if (prot_num_regions == capacity) {
+        capacity = capacity ? capacity * 2 : 256;
+        prot_regions = (prot_region_t *)realloc(prot_regions, sizeof(prot_region_t) * capacity);
+        if (prot_regions == NULL) {
+            fprintf(stderr, "prot: out of memory\n");
+            exit(1);
+        }
+    }
+    prot_regions[prot_num_regions].start = start;
+    prot_regions[prot_num_regions].end = end;
+    prot_regions[prot_num_regions].prot = prot;
+    prot_num_regions++;
+}
+
+static void prot_read_regions(void)
+{
+    prot_num_regions = 0;
+#if defined(PROT_TEST_MAPS)
+    {
+        FILE *fp = fopen(PROT_TEST_MAPS, "r");
+        char line[4096];
+        if (fp == NULL) {
+            fprintf(stderr, "prot: cannot open %s\n", PROT_TEST_MAPS);
+            exit(1);
+        }
+        while (fgets(line, sizeof(line), fp) != NULL) {
+            unsigned long start, end;
+            char perms[5];
+            if (sscanf(line, "%lx-%lx %4s", &start, &end, perms) == 3) {
+                prot_add_region(start, end,
+                                (perms[0] == 'r' ? PROT_READ : 0) |
+                                (perms[1] == 'w' ? PROT_WRITE : 0) |
+                                (perms[2] == 'x' ? PROT_EXEC : 0));
+            }
+            /* a line longer than the buffer: skip the rest of it */
+            while (strchr(line, '\n') == NULL && fgets(line, sizeof(line), fp) != NULL) {
+            }
+        }
+        fclose(fp);
+    }
+#elif defined(PROT_TEST_KINFO)
+    {
+#ifdef __NetBSD__
+        size_t i, num;
+#else
+        int i, num;
+#endif
+        struct kinfo_vmentry *kve = kinfo_getvmmap(getpid(), &num);
+        if (kve == NULL) {
+            fprintf(stderr, "prot: kinfo_getvmmap failed\n");
+            exit(1);
+        }
+        for (i = 0; i < num; i++) {
+            prot_add_region((unsigned long)kve[i].kve_start, (unsigned long)kve[i].kve_end,
+                            ((kve[i].kve_protection & KVME_PROT_READ) ? PROT_READ : 0) |
+                            ((kve[i].kve_protection & KVME_PROT_WRITE) ? PROT_WRITE : 0) |
+                            ((kve[i].kve_protection & KVME_PROT_EXEC) ? PROT_EXEC : 0));
+        }
+        free(kve);
+    }
+#endif
+}
+
+/* the protection of the memory at addr, or -1 if it is not mapped */
+static int prot_of(void *addr)
+{
+#if defined(PROT_TEST_MACH)
+    mach_vm_address_t address = (mach_vm_address_t)(uintptr_t)addr;
+    mach_vm_size_t size;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    if (mach_vm_region(mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64,
+                       (vm_region_info_t)&info, &count, &object) != KERN_SUCCESS
+        || address > (mach_vm_address_t)(uintptr_t)addr) {
+        return -1;
+    }
+    return info.protection & (PROT_READ | PROT_WRITE | PROT_EXEC);
+#elif defined(PROT_TEST_AREA)
+    area_info info;
+    area_id id = area_for(addr);
+    if (id < 0 || get_area_info(id, &info) != B_OK) {
+        return -1;
+    }
+    return ((info.protection & B_READ_AREA) ? PROT_READ : 0) |
+           ((info.protection & B_WRITE_AREA) ? PROT_WRITE : 0) |
+           ((info.protection & B_EXECUTE_AREA) ? PROT_EXEC : 0);
+#else
+    size_t i;
+    for (i = 0; i < prot_num_regions; i++) {
+        if (prot_regions[i].start <= (uintptr_t)addr && (uintptr_t)addr < prot_regions[i].end) {
+            return prot_regions[i].prot;
+        }
+    }
+    return -1;
+#endif
+}
+
+/* compares the protection of every slot of an object, returns the slots */
+static int prot_compare_object(plthook_t *plthook, const char *step, const void *object)
+{
+    unsigned int pos = 0;
+    const char *name;
+    void **addr;
+    int prot;
+    int slots = 0;
+
+    while (plthook_enum_with_prot(plthook, &pos, &name, &addr, &prot) == 0) {
+        int expected = prot_of(addr);
+        if (prot != expected) {
+            fprintf(stderr, "prot (%s): the object at %p: %s at %p has protection %d, but the memory has %d\n",
+                    step, object, name, (void *)addr, prot, expected);
+            exit(1);
+        }
+        slots++;
+    }
+    return slots;
+}
+
+#ifndef PROT_TEST_MACH
+static const void *prot_objects[4096];
+static int prot_num_objects;
+
+static int prot_collect_cb(struct dl_phdr_info *info, size_t size, void *data)
+{
+    (void)size;
+    (void)data;
+    if (prot_num_objects < (int)(sizeof(prot_objects) / sizeof(prot_objects[0]))) {
+        /* the program headers are in the memory of the object */
+        prot_objects[prot_num_objects++] = info->dlpi_phdr;
+    }
+    return 0;
+}
+#endif
+
+/* compares every slot of every loaded object that plthook can open */
+static void prot_compare_all(const char *step)
+{
+    int i, num, objects = 0, slots = 0;
+
+#ifdef PROT_TEST_MACH
+    num = (int)_dyld_image_count();
+#else
+    prot_num_objects = 0;
+    dl_iterate_phdr(prot_collect_cb, NULL);
+    num = prot_num_objects;
+#endif
+    prot_read_regions();
+    for (i = 0; i < num; i++) {
+#ifdef PROT_TEST_MACH
+        const void *object = _dyld_get_image_header((uint32_t)i);
+#else
+        const void *object = prot_objects[i];
+#endif
+        plthook_t *plthook;
+        /* e.g. the vDSO, or a macOS image in the dyld shared cache */
+        if (object == NULL || plthook_open_by_address(&plthook, (void *)(uintptr_t)object) != 0) {
+            continue;
+        }
+        slots += prot_compare_object(plthook, step, object);
+        plthook_close(plthook);
+        objects++;
+    }
+    /* at least the executable and libtest */
+    if (objects < 2 || slots == 0) {
+        fprintf(stderr, "prot (%s): only %d objects and %d slots compared\n", step, objects, slots);
+        exit(1);
+    }
+    printf("prot (%s): %d slots of %d objects match the memory\n", step, slots, objects);
+}
+#endif /* PROT_TEST_COMPARE */
+
+#ifdef _WIN32
+#define prot_lib_open(path) ((void *)LoadLibraryA(path))
+#define prot_lib_close(handle) FreeLibrary((HMODULE)(handle))
+#define prot_lib_error() "LoadLibrary failed"
+#define PROT_LIBTEST "libtest.dll"
+#else
+#define prot_lib_open(path) dlopen(path, RTLD_NOW | RTLD_LOCAL)
+#define prot_lib_close(handle) dlclose(handle)
+#define prot_lib_error() dlerror()
+#define PROT_LIBTEST "libtest.so"
+#endif
+
+typedef double (*prot_strtod_t)(const char *, char **);
+static prot_strtod_t prot_strtod_orig;
+static int prot_hooked;
+
+static double prot_strtod_hook(const char *str, char **endptr)
+{
+    prot_hooked++;
+    return prot_strtod_orig(str, endptr);
+}
+
+static prot_strtod_t prot_symbol(void *handle, const char *name)
+{
+    union { void *ptr; prot_strtod_t fp; } sym;
+#ifdef _WIN32
+    union { FARPROC proc; prot_strtod_t fp; } proc;
+    proc.proc = GetProcAddress((HMODULE)handle, name);
+    sym.fp = proc.fp;
+#else
+    sym.ptr = dlsym(handle, name);
+#endif
+    if (sym.fp == NULL) {
+        fprintf(stderr, "prot: cannot find %s\n", name);
+        exit(1);
+    }
+    return sym.fp;
+}
+
+/* hooks strtod called by the library, checks the hook and restores it */
+static void prot_hook_library(void *handle, const char *what)
+{
+    prot_strtod_t strtod_in_library = prot_symbol(handle, "strtod_cdecl");
+    union { prot_strtod_t fp; void *ptr; } hook = { prot_strtod_hook };
+    union { prot_strtod_t *fpp; void **ptr; } orig = { &prot_strtod_orig };
+    union { prot_strtod_t fp; void *ptr; } restore;
+    plthook_t *plthook;
+
+    CHK_PH(plthook_open_by_handle(&plthook, handle));
+#ifdef PROT_TEST_COMPARE
+    prot_read_regions();
+    if (prot_compare_object(plthook, what, handle) == 0) {
+        fprintf(stderr, "prot (%s): no slots\n", what);
+        exit(1);
+    }
+#endif
+    CHK_PH(plthook_replace(plthook, "strtod", hook.ptr, orig.ptr));
+    prot_hooked = 0;
+    if (strtod_in_library("2.5", NULL) != 2.5 || prot_hooked != 1) {
+        fprintf(stderr, "prot (%s): strtod is not hooked\n", what);
+        exit(1);
+    }
+    restore.fp = prot_strtod_orig;
+    CHK_PH(plthook_replace(plthook, "strtod", restore.ptr, NULL));
+    prot_hooked = 0;
+    if (strtod_in_library("2.5", NULL) != 2.5 || prot_hooked != 0) {
+        fprintf(stderr, "prot (%s): strtod is not restored\n", what);
+        exit(1);
+    }
+    plthook_close(plthook);
+    printf("prot (%s): hooked and restored strtod\n", what);
+}
+
+static void *prot_open(const char *library)
+{
+    void *handle = prot_lib_open(library);
+    if (handle == NULL) {
+        fprintf(stderr, "prot: cannot open %s: %s\n", library, prot_lib_error());
+        exit(1);
+    }
+    return handle;
+}
+
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
+/* the regions before the library is closed: what a stale snapshot has */
+static prot_region_t *prot_stale_regions;
+static size_t prot_num_stale_regions;
+
+static void prot_save_regions(void)
+{
+    prot_read_regions();
+    free(prot_stale_regions);
+    prot_stale_regions = (prot_region_t *)malloc(sizeof(prot_region_t) * (prot_num_regions + 1));
+    if (prot_stale_regions == NULL) {
+        fprintf(stderr, "prot: out of memory\n");
+        exit(1);
+    }
+    memcpy(prot_stale_regions, prot_regions, sizeof(prot_region_t) * prot_num_regions);
+    prot_num_stale_regions = prot_num_regions;
+}
+
+/* the slots of the library for which the stale regions give another
+   protection, which only the dlpi_adds and dlpi_subs counters detect */
+static int prot_count_stale_slots(void *handle)
+{
+    plthook_t *plthook;
+    unsigned int pos = 0;
+    const char *name;
+    void **addr;
+    int stale = 0;
+
+    prot_read_regions();
+    CHK_PH(plthook_open_by_handle(&plthook, handle));
+    while (plthook_enum(plthook, &pos, &name, &addr) == 0) {
+        size_t i;
+        for (i = 0; i < prot_num_stale_regions; i++) {
+            if (prot_stale_regions[i].start <= (uintptr_t)addr && (uintptr_t)addr < prot_stale_regions[i].end) {
+                if (prot_stale_regions[i].prot != prot_of(addr)) {
+                    stale++;
+                }
+                break;
+            }
+        }
+    }
+    plthook_close(plthook);
+    return stale;
+}
+#endif
+
+static void test_prot(const char *library, const char *library_norelro)
+{
+    void *handle;
+#ifdef PROT_TEST_COMPARE
+    prot_compare_all("initial");
+    prot_compare_all("again");
+#else
+    printf("prot: the protection is not compared on this platform\n");
+#endif
+
+    handle = prot_open(library);
+#ifdef PROT_TEST_COMPARE
+    prot_compare_all("after dlopen");
+#endif
+    prot_hook_library(handle, "the library opened with dlopen");
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
+    prot_save_regions();
+#endif
+    prot_lib_close(handle);
+
+    /*
+    Another library, without RELRO, opened with nothing that opens objects
+    since the dlclose: the regions of the closed library are still in the
+    snapshot, and where they cover slots of this one with another
+    protection, only the dlpi_adds and dlpi_subs counters tell that they are
+    stale. Whether that happens depends on where the loader maps it (and
+    musl does not unload libraries), so it is reported, not required.
+    */
+    handle = prot_open(library_norelro);
+#if defined(PROT_TEST_MAPS) || defined(PROT_TEST_KINFO)
+    printf("prot: the regions of the closed library give another protection for %d slots of the library without RELRO\n",
+           prot_count_stale_slots(handle));
+#endif
+#ifdef PROT_TEST_COMPARE
+    prot_compare_all("after dlclose and dlopen of another library");
+#endif
+    prot_hook_library(handle, "the library without RELRO");
+    prot_lib_close(handle);
+#ifdef PROT_TEST_COMPARE
+    prot_compare_all("after dlclose");
+#endif
+
+    /* libtest is loaded with the program, so this does not open it again */
+    handle = prot_open(PROT_LIBTEST);
+    prot_hook_library(handle, "libtest after dlclose");
+    prot_lib_close(handle);
+}
+
 int main(int argc, char **argv)
 {
     double expected_result = strtod("3.7", NULL);
@@ -704,6 +1121,11 @@ int main(int argc, char **argv)
        buffer size on Windows, where a size of 0 aborts the program) */
     setvbuf(stdout, NULL, _IONBF, 0);
 
+    if (argc == 4 && strcmp(argv[1], "prot") == 0) {
+        test_prot(argv[2], argv[3]);
+        printf("success\n");
+        return 0;
+    }
     if (argc != 2) {
         show_usage(argv[0]);
         exit(1);

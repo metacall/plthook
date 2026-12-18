@@ -25,9 +25,14 @@ adb wait-for-device
 adb push "libs/$ABI/libtest.so" /data/local/tmp/
 adb push "libs/$ABI/testprog"   /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/libtest.so /data/local/tmp/testprog
+# copies of libtest, which the loader takes as other libraries (the second
+# one would be libtest without RELRO: Android has no snapshot to check)
+adb shell cp /data/local/tmp/libtest.so /data/local/tmp/libtest_prot.so
+adb shell cp /data/local/tmp/libtest.so /data/local/tmp/libtest_norelro.so
 
 run_on_device "LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/testprog open"
 run_on_device "LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/testprog open_by_address"
 run_on_device "LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/testprog open_by_handle"
+run_on_device "LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/testprog prot /data/local/tmp/libtest_prot.so /data/local/tmp/libtest_norelro.so"
 
 echo "All Android tests passed!"
