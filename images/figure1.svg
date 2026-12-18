@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="390" viewBox="0 0 840 390" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="13">
+<defs><marker id="a00a000" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#00a000"/></marker><marker id="a0040ff" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0040ff"/></marker><marker id="ae00000" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e00000"/></marker></defs>
+<rect width="100%" height="100%" fill="#fff"/>
+<rect x="20.0" y="20.0" width="150.4" height="20.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="25.0" y="34.0" fill="#222" xml:space="preserve">program (0x400000)</text>
+<rect x="20.0" y="40.0" width="335.0" height="300.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<rect x="385.0" y="20.0" width="166.0" height="20.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="390.0" y="34.0" fill="#222" xml:space="preserve">libfoo.so (0x600000)</text>
+<rect x="385.0" y="40.0" width="190.0" height="300.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<rect x="600.0" y="20.0" width="166.0" height="20.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="605.0" y="34.0" fill="#222" xml:space="preserve">libbar.so (0x800000)</text>
+<rect x="600.0" y="40.0" width="210.0" height="300.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<rect x="44.0" y="60.0" width="133.0" height="128.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="52.0" y="80.0" fill="#222" xml:space="preserve">program code:</text>
+<text x="52.0" y="96.0" fill="#222" xml:space="preserve"> 0x400300:</text>
+<text x="52.0" y="112.0" fill="#222" xml:space="preserve">  func1() {</text>
+<text x="52.0" y="128.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="52.0" y="144.0" fill="#222" xml:space="preserve">    foo_func();</text>
+<text x="52.0" y="160.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="52.0" y="176.0" fill="#222" xml:space="preserve">  }</text>
+<rect x="200.0" y="60.0" width="133.0" height="128.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="208.0" y="80.0" fill="#222" xml:space="preserve">program code:</text>
+<text x="208.0" y="96.0" fill="#222" xml:space="preserve"> 0x400400:</text>
+<text x="208.0" y="112.0" fill="#222" xml:space="preserve">  func2() {</text>
+<text x="208.0" y="128.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="208.0" y="144.0" fill="#222" xml:space="preserve">    foo_func();</text>
+<text x="208.0" y="160.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="208.0" y="176.0" fill="#222" xml:space="preserve">  }</text>
+<text x="56.0" y="242.0" fill="#222" xml:space="preserve">PLT Entries</text>
+<text x="71.6" y="258.0" fill="#222" xml:space="preserve">name</text>
+<text x="141.8" y="258.0" fill="#222" xml:space="preserve">address</text>
+<line x1="56.0" y1="265.0" x2="204.2" y2="265.0" stroke="#222" stroke-width="2"/>
+<text x="58.3" y="279.0" fill="#222" xml:space="preserve">bar_func</text>
+<text x="137.9" y="279.0" fill="#222" xml:space="preserve">0x800300</text>
+<line x1="56.0" y1="285.0" x2="204.2" y2="285.0" stroke="#222" stroke-width="2"/>
+<text x="58.3" y="299.0" fill="#222" xml:space="preserve">foo_func</text>
+<text x="137.9" y="299.0" fill="#222" xml:space="preserve">0x603400</text>
+<line x1="56.0" y1="305.0" x2="204.2" y2="305.0" stroke="#222" stroke-width="2"/>
+<rect x="420.0" y="60.0" width="125.2" height="96.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="428.0" y="80.0" fill="#222" xml:space="preserve">program code:</text>
+<text x="428.0" y="96.0" fill="#222" xml:space="preserve"> 0x603400:</text>
+<text x="428.0" y="112.0" fill="#222" xml:space="preserve">  foo_func() {</text>
+<text x="428.0" y="128.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="428.0" y="144.0" fill="#222" xml:space="preserve">  }</text>
+<rect x="420.0" y="190.0" width="133.0" height="128.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="428.0" y="210.0" fill="#222" xml:space="preserve">program code:</text>
+<text x="428.0" y="226.0" fill="#222" xml:space="preserve"> 0x604500:</text>
+<text x="428.0" y="242.0" fill="#222" xml:space="preserve">  some_func() {</text>
+<text x="428.0" y="258.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="428.0" y="274.0" fill="#222" xml:space="preserve">    foo_func();</text>
+<text x="428.0" y="290.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="428.0" y="306.0" fill="#222" xml:space="preserve">  }</text>
+<rect x="636.0" y="60.0" width="133.0" height="128.0" fill="#fff" stroke="#222" stroke-width="1.2"/>
+<text x="644.0" y="80.0" fill="#222" xml:space="preserve">program code:</text>
+<text x="644.0" y="96.0" fill="#222" xml:space="preserve"> 0x800300:</text>
+<text x="644.0" y="112.0" fill="#222" xml:space="preserve">  bar_func() {</text>
+<text x="644.0" y="128.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="644.0" y="144.0" fill="#222" xml:space="preserve">    foo_func();</text>
+<text x="644.0" y="160.0" fill="#222" xml:space="preserve">    ...</text>
+<text x="644.0" y="176.0" fill="#222" xml:space="preserve">  }</text>
+<text x="640.0" y="262.0" fill="#222" xml:space="preserve">PLT Entries</text>
+<text x="655.6" y="278.0" fill="#222" xml:space="preserve">name</text>
+<text x="725.8" y="278.0" fill="#222" xml:space="preserve">address</text>
+<line x1="640.0" y1="285.0" x2="788.2" y2="285.0" stroke="#222" stroke-width="2"/>
+<text x="642.3" y="299.0" fill="#222" xml:space="preserve">foo_func</text>
+<text x="721.9" y="299.0" fill="#222" xml:space="preserve">0x603400</text>
+<line x1="640.0" y1="305.0" x2="788.2" y2="305.0" stroke="#222" stroke-width="2"/>
+<polyline points="44.0,140.0 32.0,140.0 32.0,295.0 55.0,295.0" fill="none" stroke="#00a000" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a00a000)"/>
+<polyline points="200.0,140.0 188.0,140.0 188.0,212.0 32.0,212.0" fill="none" stroke="#00a000" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt"/>
+<polyline points="420.0,270.0 396.0,270.0 396.0,97.0 419.0,97.0" fill="none" stroke="#00a000" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a00a000)"/>
+<polyline points="636.0,140.0 612.0,140.0 612.0,295.0 639.0,295.0" fill="none" stroke="#00a000" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a00a000)"/>
+<polyline points="206.2,275.0 364.0,275.0 364.0,12.0 592.0,12.0 592.0,88.0 635.0,88.0" fill="none" stroke="#0040ff" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a0040ff)"/>
+<polyline points="206.2,295.0 372.0,295.0 372.0,87.0 419.0,87.0" fill="none" stroke="#0040ff" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a0040ff)"/>
+<polyline points="790.2,295.0 822.0,295.0 822.0,315.0 580.0,315.0 580.0,96.0 546.2,96.0" fill="none" stroke="#0040ff" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a0040ff)"/>
+<polyline points="22.0,355.0 62.0,355.0" fill="none" stroke="#00a000" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a00a000)"/>
+<text x="70.0" y="359.0" fill="#222" xml:space="preserve">relative addressing</text>
+<polyline points="22.0,373.0 62.0,373.0" fill="none" stroke="#0040ff" stroke-width="2" stroke-linejoin="miter" stroke-linecap="butt" marker-end="url(#a0040ff)"/>
+<text x="70.0" y="377.0" fill="#222" xml:space="preserve">absolute addressing</text>
+</svg>

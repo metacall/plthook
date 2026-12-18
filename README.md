@@ -1,151 +1,109 @@
 # PLTHook
 
-[![tests](https://github.com/kubo/plthook/actions/workflows/run-tests.yml/badge.svg)](https://github.com/kubo/plthook/actions/workflows/run-tests.yml)
+[![Tests](https://github.com/metacall/plthook/actions/workflows/run-tests.yml/badge.svg)](https://github.com/metacall/plthook/actions/workflows/run-tests.yml)
+[![Benchmarks](https://github.com/metacall/plthook/actions/workflows/benchmark.yml/badge.svg)](https://github.com/metacall/plthook/actions/workflows/benchmark.yml)
+[![Oracle Client Test](https://github.com/metacall/plthook/actions/workflows/oracle-client.yml/badge.svg)](https://github.com/metacall/plthook/actions/workflows/oracle-client.yml)
+[![License: BSD-2-Clause](https://img.shields.io/badge/license-BSD--2--Clause-blue.svg)](LICENSE)
 
-## What is plthook
+A small C library that hooks the calls an executable or a library makes to
+functions of other libraries, by changing the entries of its PLT (ELF), IAT
+(Windows) or symbol pointers (macOS). In other words, it allows monkey patching
+compiled functions from libraries or executables into your own functions and
+redirect the flow, consequently modifying the behavior of the program.
 
-A utility library to hook library function calls issued by
-specified object files (executable and libraries). This modifies
-PLT (Procedure Linkage Table) entries in [ELF][] format used on most Unixes
-or [IAT (Import Address Table)][IAT] entries in PE format used on Windows.
+This is the fork of [kubo/plthook][kubo] maintained by [MetaCall][metacall] and
+used by [metacall/core][core]. For a complete CMake example project, see
+[metacall/plthook-poc][poc]; for the performance of each commit, see the
+[benchmarks](#benchmarks). Changes are listed in the [changelog](CHANGELOG.md).
 
-[IAT]: https://en.wikipedia.org/wiki/Portable_Executable#Import_Table
-[ELF]: https://en.wikipedia.org/wiki/Executable_and_Linkable_Format
+[kubo]: https://github.com/kubo/plthook
+[metacall]: https://github.com/metacall
+[core]: https://github.com/metacall/core
+[poc]: https://github.com/metacall/plthook-poc
 
-## Example
+## Features
 
-Full working example about how to use plthook in a cross-platform enviroment using CMake:
-https://github.com/metacall/plthook-poc
+- **ELF** (Linux, Android, the BSDs, Solaris and Haiku): PLT entries
+  (`JUMP_SLOT`) and GOT entries (`GLOB_DAT`, used by code built with
+  `-fno-plt`), with any RELRO, PIE, and lazy or immediate binding.
+- **PE** (Windows): the IAT, including delay-loaded DLLs, functions
+  imported by ordinal, and decorated 32-bit names (`_name@8`).
+- **Mach-O** (macOS): bindings, weak and lazy bindings, chained fixups,
+  **arm64e** pointer authentication and universal (fat) binaries.
+- Opens an object by file name, by handle or by any address inside it.
+- Returns the original function, to call it from the hook.
+- Makes read-only entries writable while it replaces them.
+- No build system and no dependencies: one header and one C file.
 
-## What is PLT (or IAT)
+## How it works
 
-Note: This isn't precise explanation. Some details are omitted.
+Note: this is not a precise explanation; some details are omitted.
 
-When a function calls another function in another file, it is called via PLT (on
-Unix using ELF) or IAT (on Windows).
+### What is the PLT (or the IAT)
 
-![figure1](images/figure1.png)
+When a function calls a function of another file, the call goes through the
+PLT (on Unix, with ELF) or the IAT (on Windows).
 
-In order to call `foo_func()` in `libfoo.so`, the address of the callee must be
-known. When callers are in the same file, the relative address to the callee is
-known at compile time regardless of the absolute address at run time. So
-`some_func()` calls `foo_func()` using relative addressing.
+![Figure 1: calls through the PLT](images/figure1.svg)
 
-When callers are in other files, the address of the callee cannot be known at
-compile time. To resolve it, each file has a mapping from external function names
-to addresses. The callers directly look at the address in the PLT entry for
-`foo_func()` and jump to the address.
+When the caller is in the same file as the callee, the distance between them
+is known when the file is compiled, so `some_func()` calls `foo_func()` with
+relative addressing. When the caller is in another file, it cannot be known:
+the callers read the address in the PLT entry of `foo_func()` and jump to it.
+The entries are resolved when the process starts or at the first call (lazy
+binding).
 
-The addresses in PLT entries are resolved (1) at process startup or (2) at first
-function call (lazy binding). It depends on OSes or on settings.
+### What plthook does
 
-## What plthook does
+![Figure 2: the PLT entry changed by plthook](images/figure2.svg)
 
-![figure2](images/figure2.png)
+plthook changes the address in a PLT entry. When `program` calls `foo_func()`,
+`hook_foo_func()` is called instead. The calls from `libfoo.so` and
+`libbar.so` do not change.
 
-Plthook changes the address in PLT entries as above.
-When `foo_func()` is called from `program`, `hook_foo_func()` is called instead.
-It doesn't change function calls from `libfoo.so` and `libbar.so`.
+### Calling the original function from the hook
 
-### How to call original functions from hook functions.
+#### When the hook is outside of the file it modifies
 
-#### When hook functions are outside of modified files
+![Figure 3: the hook in another library](images/figure3.svg)
 
-![figure3](images/figure3.png)
+When `hook_foo_func()` is in `libbar.so`, it can simply call `foo_func()`: the
+call goes through the PLT entry of `libbar.so`, which still points to the
+original.
 
-When the hook function `hook_foo_func()` is in `libbar.so`, just call the
-original function `foo_func()`. It looks the PLT entry in `libbar.so` and jumps
-to the original.
+#### When the hook is inside of the file it modifies
 
-### When hook functions are inside of modified files
+![Figure 4: the hook in the modified file](images/figure4.svg)
 
-![figure4](images/figure4.png)
-
-When the hook function `hook_foo_func()` is in `program`, do not call the
-original function `foo_func()` because it jumps to `hook_foo_func()` repeatedly
-and crashes the process after memory for stack is exhausted. You need to get the
-address of the original function and set it to the function pointer variable
-`foo_func_addr`. Use the fourth argument of `plthook_replace()` to get the
-address on Windows. Use the return value of `dlsym(RTLD_DEFAULT, "foo_func")` on
-Unixes. The fourth argument of `plthook_replace()` isn't available on Unixes
-because it doesn't set the address of the original before the address in the PLT
-entry is resolved.
-
-## Changes
-
-[TODO: Update it]
-
-**2025-05-14:** Add support again for macOS 10.14 Mojave or before.
-
-**2025-05-09:** Add loongarch64 support. (plthook_elf.c)
-
-**2025-04-15:** Add s390x support. (plthook_elf.c)
-
-**2025-03-07:** Add support for hooking delayed load libraries on Windows.
-
-**2024-09-02:** Fix issues on macOS ([#48])
-
-**2024-08-05:** Add `plthook_enum_with_prot()` to enumerate entries with memory protection information. (plthook_elf.c and plthook_osx.c)
-
-**2023-06-01:** Add riscv support. (plthook_elf.c) ([#45])
-
-**2022-09-19:** Drop macOS 32-bit application support. Drop support for macOS 10.14 Mojave or before.
-
-**2022-08-12:** Support LC_DYLD_CHAINED_FIXUPS on macOS intel
-
-**2020-03-30:** Check \_start also in plthook_open_by_handle() (plthook_elf.c) ([#29])
-
-**2020-03-09:** Add support for uClibc. ([#28])
-
-**2019-11-14:** Fix potential incorrect parsing of /proc/self/maps on linux. ([#24])
-
-**2019-11-14:** Fix possible double-close issue in plthook_elf.c ([#23])
-
-**2019-09-27:** Fix resource leaks when the format of /proc/self/maps is unexpected on Linux. ([#20])
-
-**2019-09-26:** Fix SEGV when plthook_open(..., "/usr/lib/libc.dylib") on macOS. ([#19])
-
-**2019-02-17:** Support `plthook_open_by_address()` and change
-internal logic of `plthook_open()` on Android.
-
-**2019-02-17:** Stop checking RELRO and check memory protection at
-runtime instead.
-
-**2019-02-03:** Fix crash when programs are compiled with compiler options
-`-Wl,-z,relro` and `-fno-plt` with the help of [JC Liang][]. ([#10][])
-
-**2018-02-06:** Android support was contributed by [Daniel Deptford][].
-
-**2017-10-01:** `plthook_elf.c` was rewritten. Plthook had needed to
-read files on filesystem to get various information about target
-object files. It now do it only for full RELRO object files.
-Note that plthook before 2017-10-01 gets segmentation fault while
-hooking a [prelinked file](https://en.wikipedia.org/wiki/Prelink#Linux) on Linux.
-
-**2017-09-18:** Fixed for processes on [valgrind](https://valgrind.org) on Linux.
+When `hook_foo_func()` is in `program`, calling `foo_func()` would call the hook
+again, until the stack overflows. Call the original through a pointer instead,
+set from the last argument of `plthook_replace()`.
 
 ## Usage
 
-If you have a library `libfoo.so.1` and want to intercept
-a function call `recv()` without modifying the library,
-put `plthook.h` and `plthook_elf.c`, `plthook_win32.c` or `plthook_osx.c`
-in your source tree and add the following code.
+Copy `plthook.h` and the file of your platform into your project:
+`plthook_elf.c`, `plthook_osx.c` or `plthook_win32.c`. On Linux, link with
+`-ldl` if your C library needs it.
+
+To intercept the calls to `recv()` made by `libfoo.so.1`:
 
 ```c
+#include <stdio.h>
+#include <sys/socket.h>
 #include "plthook.h"
 
-/* This function is called instead of recv() called by libfoo.so.1  */
+/* Called instead of recv() when libfoo.so.1 calls it. */
 static ssize_t my_recv(int sockfd, void *buf, size_t len, int flags)
 {
     ssize_t rv;
 
-    ... do your task: logging, etc. ...
-    rv = recv(sockfd, buf, len, flags); /* call real recv(). */
-    ... do your task: logging, check received data, etc. ...
+    /* ... do your task: logging, etc. ... */
+    rv = recv(sockfd, buf, len, flags); /* calls the real recv() */
+    /* ... do your task: check the received data, etc. ... */
     return rv;
 }
 
-int install_hook_function()
+int install_hook_function(void)
 {
     plthook_t *plthook;
 
@@ -163,28 +121,22 @@ int install_hook_function()
 }
 ```
 
-The above code doesn't work when `my_recv()` is in the file opened by
-`plthook_open()` as described [here](#when-hook-functions-are-inside-of-modified-files).
-Use the following code instead in the case.
+When `my_recv()` is in the file it hooks ([figure 4](#when-the-hook-is-inside-of-the-file-it-modifies)),
+keep the address of the original and call it:
 
 ```c
 static ssize_t (*recv_func)(int sockfd, void *buf, size_t len, int flags);
 
-/* This function is called instead of recv() called by libfoo.so.1  */
 static ssize_t my_recv(int sockfd, void *buf, size_t len, int flags)
 {
-    ssize_t rv;
-
-    ... do your task: logging, etc. ...
-    rv = (*recv_func)(sockfd, buf, len, flags); /* call real recv(). */
-    ... do your task: logging, check received data, etc. ...
-    return rv;
+    return (*recv_func)(sockfd, buf, len, flags); /* calls the real recv() */
 }
 
-int install_hook_function()
+int install_hook_function(void)
 {
     plthook_t *plthook;
 
+    /* opens the file that contains recv_func, that is, this one */
     if (plthook_open_by_address(&plthook, &recv_func) != 0) {
         printf("plthook_open error: %s\n", plthook_error());
         return -1;
@@ -194,35 +146,18 @@ int install_hook_function()
         plthook_close(plthook);
         return -1;
     }
-#ifndef WIN32
-    // The address passed to the fourth argument of plthook_replace() is
-    // available on Windows. But not on Unixes. Get the real address by dlsym().
-    recv_func = (ssize_t (*)(int, void *, size_t, int))dlsym(RTLD_DEFAULT, "recv");
-#endif
     plthook_close(plthook);
     return 0;
 }
 ```
 
-Note that built-in functions cannot be hooked. For example the C
-compiler in macOS Sierra compiles `ceil()` as inline assembly code,
-not as function call of `ceil` in the system library.
-
-When a functions is imported by [ordinal][] on Windows,
-the function name is specified by `export_dll_name:@ordinal`.
-For example `api-ms-win-shcore-path-l1-1-0.dll:@170`.
-
-[ordinal]: https://msdn.microsoft.com/en-us/library/e7tsx612.aspx
-
-## Another Usage
-
-PLTHook provides a function enumerating PLT/IAT entries.
+To list the entries of an object:
 
 ```c
-void print_plt_entries(const char *filename)
+int print_plt_entries(const char *filename)
 {
     plthook_t *plthook;
-    unsigned int pos = 0; /* This must be initialized with zero. */
+    unsigned int pos = 0; /* must start at zero */
     const char *name;
     void **addr;
 
@@ -231,45 +166,96 @@ void print_plt_entries(const char *filename)
         return -1;
     }
     while (plthook_enum(plthook, &pos, &name, &addr) == 0) {
-        printf("%p(%p) %s\n", addr, *addr, name);
+        printf("%p(%p) %s\n", (void*)addr, *addr, name);
     }
     plthook_close(plthook);
     return 0;
 }
 ```
 
-## Supported Platforms
+## API
 
-| Platform                                                              | source file     | status                                    |
-| --------------------------------------------------------------------- | --------------- | ----------------------------------------- |
-| Linux i386 and x86_64                                                 | plthook_elf.c   | tested using [github actions]             |
-| Linux arm, armhf, arm64, ppc, ppc64le, riscv64, s390x and loongarch64 | plthook_elf.c   | tested on [QEMU][] using [github actions] |
-| Windows 32-bit and x64 (MSVC)                                         | plthook_win32.c | tested using [github actions]             |
-| macOS (intel)                                                         | plthook_osx.c   | tested using [github actions]             |
-| macOS (arm)                                                           | plthook_osx.c   | tested using [github actions]             |
-| Windows 32-bit and x64 (Mingw32 and Cygwin)                           | plthook_win32.c | tested using [github actions]             |
-| Solaris x86_64                                                        | plthook_elf.c   | perhaps(\*1)                              |
-| FreeBSD, NetBSD, OpenBSD(\*2) x86_64 and arm64                        | plthook_elf.c   | tested using [github actions]             |
-| Android(\*3)                                                          | plthook_elf.c   | tested using [github actions]             |
+```c
+int plthook_open(plthook_t **plthook_out, const char *filename);
+int plthook_open_by_handle(plthook_t **plthook_out, void *handle);
+int plthook_open_by_address(plthook_t **plthook_out, void *address);
+int plthook_enum(plthook_t *plthook, unsigned int *pos, const char **name_out, void ***addr_out);
+int plthook_enum_with_prot(plthook_t *plthook, unsigned int *pos, const char **name_out, void ***addr_out, int *prot);
+int plthook_enum_entry(plthook_t *plthook, unsigned int *pos, plthook_entry_t *entry);
+int plthook_replace(plthook_t *plthook, const char *funcname, void *funcaddr, void **oldfunc);
+void plthook_close(plthook_t *plthook);
+const char *plthook_error(void);
+```
 
-*1 Tested on a local VM before.
-*2 [OpenBSD is not fully working](https://github.com/metacall/plthook/issues/21).
-\*3 Contributed by [Daniel Deptford][].
+- The functions that return `int` return 0 on success, or a `PLTHOOK_*` error
+  code from `plthook.h`; `plthook_error()` describes the last error.
+- `plthook_open()` opens a loaded object by name (`NULL` is the executable; on
+  Windows, a module name), `plthook_open_by_handle()` by the handle of
+  `dlopen()` or `LoadLibrary()`, and `plthook_open_by_address()` by an address
+  inside it.
+- The `plthook_enum*()` functions return one entry per call, starting with
+  `*pos` at 0, and `EOF` after the last one. `plthook_enum_with_prot()` adds
+  the memory protection (ELF and macOS); `plthook_enum_entry()` fills a
+  `plthook_entry_t` (macOS), with the addend, the protection, whether the
+  symbol is weak, and how an arm64e entry is signed.
+- `plthook_replace()` writes `funcaddr` in the entry of `funcname`, and the
+  original function in `*oldfunc` if it is not `NULL`. On macOS it replaces
+  every entry of the symbol. On Windows, functions imported by ordinal are
+  named `dll_name:@ordinal`.
+- `plthook_close()` frees the handle; the hooks stay installed.
 
-[QEMU]: http://www.qemu.org/
-[Daniel Deptford]: https://github.com/redmercury
-[JC Liang]: https://github.com/tntljc
-[#10]: https://github.com/kubo/plthook/pull/10
-[#19]: https://github.com/kubo/plthook/issues/19
-[#20]: https://github.com/kubo/plthook/issues/20
-[#23]: https://github.com/kubo/plthook/pull/23
-[#24]: https://github.com/kubo/plthook/issues/24
-[#28]: https://github.com/kubo/plthook/pull/28
-[#29]: https://github.com/kubo/plthook/issues/29
-[#45]: https://github.com/kubo/plthook/pull/45
-[#48]: https://github.com/kubo/plthook/issues/48
-[github actions]: https://github.com/kubo/plthook/actions/workflows/run-tests.yml
+## Supported platforms
 
-## License
+| Platform | Architectures | Tested in CI |
+| --- | --- | --- |
+| Linux (glibc) | x86_64, i386, arm, armhf, arm64, ppc, ppc64le, riscv64, s390x, loongarch64 | yes (on QEMU except x86_64 and i386), also with valgrind and sanitizers |
+| Linux (uClibc) | x86_64, i686 | yes |
+| Android | x86_64, x86, arm64-v8a, armeabi-v7a | yes (run on x86_64, API 34) |
+| FreeBSD | x86_64, arm64 | yes (12.4 and 15.0) |
+| NetBSD | x86_64, arm64 | yes (10.1) |
+| OpenBSD | x86_64 | no; `plthook_replace()` fails on 7.3 and later ([#21](https://github.com/metacall/plthook/issues/21)) |
+| Haiku | x86_64 | yes |
+| Solaris | x86_64 | no |
+| macOS | x86_64, arm64, arm64e | yes (15 and 26) |
+| macOS 10.14 and earlier | x86_64 | no |
+| Windows (MSVC) | x86, x64 | yes (Visual Studio 2022 and 2025 runners) |
+| Windows (MinGW-w64, MSYS2) | x86, x64 | yes (mingw32, mingw64 and ucrt64) |
+| Windows (clang, MSYS2) | x64 | yes (clang64) |
+| Windows (Cygwin) | x64 | yes |
 
-2-clause BSD-style license.
+## Limitations
+
+- Only calls through the entries are hooked: not calls inside the same file,
+  inlined functions, or function pointers taken before the replacement.
+- Each object is hooked separately.
+- Not thread-safe: open and replace from one thread at a time.
+- On glibc, musl, FreeBSD and NetBSD, the memory protection is read again only
+  when objects are loaded or unloaded, so a change made with `mprotect()`
+  between two opens is not seen.
+
+## Benchmarks
+
+The benchmarks run for every commit, and each pull request is compared with
+them:
+
+- [Ubuntu](https://metacall.github.io/plthook/benchmark/ubuntu-latest/)
+- [macOS](https://metacall.github.io/plthook/benchmark/macos-latest/)
+- [Windows](https://metacall.github.io/plthook/benchmark/windows-latest/)
+
+In 0.3.0, opening every object with 1024 libraries loaded went from 4565 ms to
+4.9 ms on Linux, and from 4085 ms to 118 ms on macOS.
+
+## Contributing and tests
+
+Run the tests with `cd test && make check`. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the other platforms and the benchmarks.
+
+## Credits and license
+
+Written by [Kubo Takehiro](https://github.com/kubo).
+[Vicente Eduardo Ferrer Garcia](https://github.com/viferga) is now the main
+maintainer of this fork, which includes contributions from
+[Daniel Deptford](https://github.com/redmercury), [JC Liang](https://github.com/tntljc),
+[yug105](https://github.com/yug105), [cdobbyn](https://github.com/cdobbyn),
+[mreastman](https://github.com/mreastman), [asymingt](https://github.com/asymingt)
+and [zllang](https://github.com/zllang). 2-clause BSD license: see [LICENSE](LICENSE).
