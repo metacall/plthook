@@ -30,6 +30,10 @@ on:
         description: 'Tests on MSYS2 (true or false)'
         required: true
         default: true
+      tests_on_cygwin:
+        description: 'Tests on Cygwin (true or false)'
+        required: true
+        default: true
       tests_on_android:
         description: 'Tests on Android (true or false)'
         required: true
@@ -321,6 +325,26 @@ jobs:
         working-directory: test
         run: |
           make run_tests
+
+  tests_on_cygwin:
+    name: Tests on Windows Cygwin
+    if: github.event.inputs.tests_on_cygwin == 'true' || github.event.inputs.tests_on_cygwin == ''
+    runs-on: windows-latest
+    steps:
+      # Cygwin's bash and make need LF line endings
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v4
+      - name: Setup Cygwin
+        uses: cygwin/cygwin-install-action@v7
+        with:
+          packages: |
+            gcc-core
+            make
+      - name: Run Tests
+        shell: D:\cygwin\bin\bash.exe --noprofile --norc -eo pipefail -o igncr '{0}'
+        working-directory: test
+        run: |
+          make run_tests CC=gcc
 
   tests_on_android:
     name: Tests on Android
