@@ -178,7 +178,6 @@ struct plthook {
     bind_address_t entries[1]; /* This must be the last. */
 };
 
-#define MAX_SEGMENTS 8
 #define MAX_SECTIONS 30
 
 typedef struct {
@@ -186,7 +185,7 @@ typedef struct {
     intptr_t slide;
     int num_segments;
     int linkedit_segment_idx;
-    const struct segment_command_64 *segments[MAX_SEGMENTS];
+    const struct segment_command_64 **segments; /* one per LC_SEGMENT_64 */
 #ifdef PLTHOOK_DEBUG_FIXUPS
     int num_sections;
     const struct section_64 *sections[MAX_SECTIONS];
@@ -348,6 +347,8 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
     data_t data;
     size_t size;
     uint32_t i;
+    uint32_t nsegments = 0;
+    int rv = 0;
 
     memset(&data, 0, sizeof(data_t));
 
@@ -365,6 +366,20 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
 #ifdef PLTHOOK_DEBUG_ADDR
     dump_maps(image_name);
 #endif
+
+    /* an image may have any number of segments (libobjc has more than 8) */
+    cmd = (struct load_command *)((size_t)mh + sizeof(struct mach_header_64));
+    for (i = 0; i < mh->ncmds; i++) {
+        if (cmd->cmd == LC_SEGMENT_64) {
+            nsegments++;
+        }
+        cmd = (struct load_command *)((size_t)cmd + cmd->cmdsize);
+    }
+    data.segments = malloc(sizeof(*data.segments) * (nsegments > 0 ? nsegments : 1));
+    if (data.segments == NULL) {
+        set_errmsg("failed to allocate memory: %" PRIuPTR " bytes", sizeof(*data.segments) * nsegments);
+        return PLTHOOK_OUT_OF_MEMORY;
+    }
 
     cmd = (struct load_command *)((size_t)mh + sizeof(struct mach_header_64));
     DEBUG_CMD("CMD START\n");
@@ -440,10 +455,6 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
                 sec++;
             }
 #endif
-            if (data.num_segments == MAX_SEGMENTS) {
-                set_errmsg("Too many segments: %s", image_name);
-                return PLTHOOK_INTERNAL_ERROR;
-            }
             data.segments[data.num_segments++] = segment64;
 #ifdef PLTHOOK_DEBUG_FIXUPS
             {
@@ -452,7 +463,8 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
                 while (sec < sec_end) {
                     if (data.num_sections == MAX_SECTIONS) {
                         set_errmsg("Too many sections: %s", image_name);
-                        return PLTHOOK_INTERNAL_ERROR;
+                        rv = PLTHOOK_INTERNAL_ERROR;
+                        goto end;
                     }
                     data.sections[data.num_sections++] = sec;
                     sec++;
@@ -545,22 +557,25 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
     DEBUG_CMD("CMD END\n");
     if (data.linkedit_segment_idx == -1) {
         set_errmsg("Cannot find the linkedit segment: %s", image_name);
-        return PLTHOOK_INVALID_FILE_FORMAT;
+        rv = PLTHOOK_INVALID_FILE_FORMAT;
+        goto end;
     }
     if (data.chained_fixups != NULL) {
         #if __MAC_OS_X_VERSION_MIN_REQUIRED >= 120000
-        int rv = read_chained_fixups(&data, mh, image_name);
+        rv = read_chained_fixups(&data, mh, image_name);
         if (rv != 0) {
-            return rv;
+            goto end;
         }
         #else
         set_errmsg("failed to read chained fixups segment, this is only available after macOS 12 Monterrey: %s", image_name);
-        return PLTHOOK_INTERNAL_ERROR;
+        rv = PLTHOOK_INTERNAL_ERROR;
+        goto end;
         #endif
     } else if (dyld_info == NULL) {
         /* an image may have neither, and then there are no binds to read */
         set_errmsg("Cannot find LC_DYLD_INFO(_ONLY) or LC_DYLD_CHAINED_FIXUPS: %s", image_name);
-        return PLTHOOK_INVALID_FILE_FORMAT;
+        rv = PLTHOOK_INVALID_FILE_FORMAT;
+        goto end;
     } else {
         nbind = 0;
         nbind = set_bind_addrs(&data, nbind, dyld_info->bind_off, dyld_info->bind_size, 0);
@@ -570,7 +585,8 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
         data.plthook = (plthook_t*)calloc(1, size);
         if (data.plthook == NULL) {
             set_errmsg("failed to allocate memory: %" PRIuPTR " bytes", size);
-            return PLTHOOK_OUT_OF_MEMORY;
+            rv = PLTHOOK_OUT_OF_MEMORY;
+            goto end;
         }
         data.plthook->num_entries = nbind;
         nbind = 0;
@@ -581,7 +597,9 @@ static int plthook_open_real(plthook_t **plthook_out, uint32_t image_idx, const 
     set_mem_prot(data.plthook);
 
     *plthook_out = data.plthook;
-    return 0;
+end:
+    free(data.segments);
+    return rv;
 }
 
 static unsigned int set_bind_addrs(data_t *data, unsigned int idx, uint32_t bind_off, uint32_t bind_size, char weak)
