@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797614517431,
+  "lastUpdate": 1797677360418,
   "repoUrl": "https://github.com/metacall/plthook",
   "entries": {
     "plthook (windows-latest)": [
@@ -450,6 +450,96 @@ window.BENCHMARK_DATA = {
             "value": 0.44,
             "unit": "ms/iter",
             "extra": "iterations: 228\ncpu: 0.411 ms\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "7854099+viferga@users.noreply.github.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5d4ff16653089601a2218b069e5a4f48bbda158a",
+          "message": "Update run-tests.yml",
+          "timestamp": "2026-12-19T08:43:39+01:00",
+          "tree_id": "a671ce83367e26bfe70f89991ac2a089e9da351f",
+          "url": "https://github.com/metacall/plthook/commit/5d4ff16653089601a2218b069e5a4f48bbda158a"
+        },
+        "date": 1797677360411,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "open/executable",
+            "value": 0.161,
+            "unit": "us/iter",
+            "extra": "iterations: 637670\ncpu: 0.172 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_handle",
+            "value": 0.064,
+            "unit": "us/iter",
+            "extra": "iterations: 1581546\ncpu: 0.059 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_address",
+            "value": 0.077,
+            "unit": "us/iter",
+            "extra": "iterations: 1297728\ncpu: 0.072 us\nthreads: 1"
+          },
+          {
+            "name": "enum/executable",
+            "value": 105.208,
+            "unit": "ns/iter",
+            "extra": "iterations: 990109\ncpu: 110.468 ns\nthreads: 1"
+          },
+          {
+            "name": "enum/library",
+            "value": 35.594,
+            "unit": "ns/iter",
+            "extra": "iterations: 2995681\ncpu: 36.511 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/first",
+            "value": 1241.039,
+            "unit": "ns/iter",
+            "extra": "iterations: 80798\ncpu: 1160.301 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/last",
+            "value": 1399.172,
+            "unit": "ns/iter",
+            "extra": "iterations: 74836\ncpu: 1461.529 ns\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:0",
+            "value": 0.013,
+            "unit": "ms/iter",
+            "extra": "iterations: 7460\ncpu: 0.013 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:64",
+            "value": 0.024,
+            "unit": "ms/iter",
+            "extra": "iterations: 4323\ncpu: 0.022 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:256",
+            "value": 0.042,
+            "unit": "ms/iter",
+            "extra": "iterations: 2372\ncpu: 0.04 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:1024",
+            "value": 0.235,
+            "unit": "ms/iter",
+            "extra": "iterations: 438\ncpu: 0.214 ms\nthreads: 1"
           }
         ]
       }
