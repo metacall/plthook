@@ -340,12 +340,11 @@ jobs:
           packages: |
             gcc-core
             make
-      # TODO
-      #- name: Run Tests
-      #  shell: D:\cygwin\bin\bash.exe --noprofile --norc -eo pipefail -o igncr '{0}'
-      #  working-directory: test
-      #  run: |
-      #    make run_tests CC=gcc
+      - name: Run Tests
+        shell: D:\cygwin\bin\bash.exe --noprofile --norc -eo pipefail -o igncr '{0}'
+        working-directory: test
+        run: |
+          make run_tests CC=gcc
 
   tests_on_android:
     name: Tests on Android

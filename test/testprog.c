@@ -7,7 +7,7 @@
 #include <string.h>
 #include <assert.h>
 #include "libtest.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__CYGWIN__)
 #include <windows.h>
 #else
 #include <dlfcn.h>
@@ -55,9 +55,9 @@ static enum_test_data_t funcs_called_by_libtest[] = {
 };
 
 static enum_test_data_t funcs_called_by_main[] = {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
     {"strtod_cdecl", 0},
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
     {"strtod_stdcall", 0},
     {"strtod_fastcall", 0},
 #else
@@ -140,7 +140,7 @@ error:
 } while (0)
 
 static double (*strtod_cdecl_old_func)(const char *, char**);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
 static double (__stdcall *strtod_stdcall_old_func)(const char *, char**);
 static double (__fastcall *strtod_fastcall_old_func)(const char *, char**);
 static double (*strtod_export_by_ordinal_old_func)(const char *, char**);
@@ -162,7 +162,7 @@ static double strtod_cdecl_hook_func(const char *str, char **endptr)
     return result;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
 /* Hook func from testprog to libtest */
 static double __stdcall strtod_stdcall_hook_func(const char *str, char **endptr)
 {
@@ -232,7 +232,7 @@ static void hook_function_calls_in_executable(enum open_mode open_mode)
         }
         case OPEN_MODE_BY_HANDLE:
         {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
             handle = GetModuleHandle(NULL);
 #else
             handle = dlopen(NULL, RTLD_LAZY);
@@ -260,7 +260,7 @@ static void hook_function_calls_in_executable(enum open_mode open_mode)
         } cast = { &strtod_cdecl_hook_func };
         CHK_PH(plthook_replace(plthook, "strtod_cdecl", cast.ptr, (void**)&strtod_cdecl_old_func));
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
     /* a union, not a cast: ISO C does not convert function pointers to void * */
     {
         union {
@@ -291,12 +291,12 @@ static void hook_function_calls_in_library(enum open_mode open_mode)
 {
     plthook_t *plthook;
     void *handle;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
     const char *filename = "libtest.dll";
 #else
     const char *filename = "libtest.so";
 #endif
-#ifndef WIN32
+#if !defined(_WIN32) && !defined(__CYGWIN__)
     void *address;
 #endif
 
@@ -305,7 +305,7 @@ static void hook_function_calls_in_library(enum open_mode open_mode)
         CHK_PH(plthook_open(&plthook, filename));
         break;
     case OPEN_MODE_BY_HANDLE:
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
         handle = GetModuleHandle(filename);
 #else
 #if defined(__HAIKU__) && !defined(RTLD_NOLOAD)
@@ -317,7 +317,7 @@ static void hook_function_calls_in_library(enum open_mode open_mode)
         CHK_PH(plthook_open_by_handle(&plthook, handle));
         break;
     case OPEN_MODE_BY_ADDRESS:
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
         handle = GetModuleHandle(filename);
         assert(handle != NULL);
         CHK_PH(plthook_open_by_address(&plthook, handle));
@@ -939,7 +939,7 @@ static void prot_compare_all(const char *step)
 }
 #endif /* PROT_TEST_COMPARE */
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__CYGWIN__)
 #define prot_lib_open(path) ((void *)LoadLibraryA(path))
 #define prot_lib_close(handle) FreeLibrary((HMODULE)(handle))
 #define prot_lib_error() "LoadLibrary failed"
@@ -964,7 +964,7 @@ static double prot_strtod_hook(const char *str, char **endptr)
 static prot_strtod_t prot_symbol(void *handle, const char *name)
 {
     union { void *ptr; prot_strtod_t fp; } sym;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__CYGWIN__)
     union { FARPROC proc; prot_strtod_t fp; } proc;
     proc.proc = GetProcAddress((HMODULE)handle, name);
     sym.fp = proc.fp;
@@ -1149,7 +1149,7 @@ int main(int argc, char **argv)
     /* Resolve the function addresses by lazy binding */
     // strtod_cdecl("3.7", NULL);
     strtod_lazy_binding();
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
     strtod_stdcall("3.7", NULL);
     strtod_fastcall("3.7", NULL);
     strtod_export_by_ordinal("3.7", NULL);
@@ -1171,7 +1171,7 @@ int main(int argc, char **argv)
     hook_function_calls_in_library(open_mode);
 
     CHK_RESULT(strtod_cdecl, "3.7", expected_result);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__CYGWIN__)
     CHK_RESULT(strtod_stdcall, "3.7", expected_result);
     CHK_RESULT(strtod_fastcall, "3.7", expected_result);
     CHK_RESULT(strtod_export_by_ordinal, "3.7", expected_result);
