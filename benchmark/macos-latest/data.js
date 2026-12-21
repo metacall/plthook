@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797677360278,
+  "lastUpdate": 1797875625640,
   "repoUrl": "https://github.com/metacall/plthook",
   "entries": {
     "plthook (macos-latest)": [
@@ -450,6 +450,96 @@ window.BENCHMARK_DATA = {
             "value": 99.458,
             "unit": "ms/iter",
             "extra": "iterations: 1\ncpu: 99.35 ms\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "committer": {
+            "email": "vic798@gmail.com",
+            "name": "Vicente Eduardo Ferrer Garcia",
+            "username": "viferga"
+          },
+          "distinct": true,
+          "id": "4be3695114dc8dae57df4a3cee929684f9a6c832",
+          "message": "test: run the tests on Cygwin as on Windows.\n\nCygwin builds the test with plthook_win32.c, but does not define _WIN32: testprog looked for libtest.so and left out the PE hooks. Check for __CYGWIN__ too, and enable the Cygwin test step again.",
+          "timestamp": "2026-12-21T18:16:05+01:00",
+          "tree_id": "8c55ff3f5280eae20f28df4bf1a44d2281b0296c",
+          "url": "https://github.com/metacall/plthook/commit/4be3695114dc8dae57df4a3cee929684f9a6c832"
+        },
+        "date": 1797875625615,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "open/executable",
+            "value": 35.996,
+            "unit": "us/iter",
+            "extra": "iterations: 4368\ncpu: 35.379 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_handle",
+            "value": 104.286,
+            "unit": "us/iter",
+            "extra": "iterations: 1274\ncpu: 103.589 us\nthreads: 1"
+          },
+          {
+            "name": "open/by_address",
+            "value": 25.792,
+            "unit": "us/iter",
+            "extra": "iterations: 4122\ncpu: 25.669 us\nthreads: 1"
+          },
+          {
+            "name": "enum/executable",
+            "value": 799.39,
+            "unit": "ns/iter",
+            "extra": "iterations: 148751\ncpu: 788.156 ns\nthreads: 1"
+          },
+          {
+            "name": "enum/library",
+            "value": 34.124,
+            "unit": "ns/iter",
+            "extra": "iterations: 2866463\ncpu: 33.947 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/first",
+            "value": 5592.959,
+            "unit": "ns/iter",
+            "extra": "iterations: 24032\ncpu: 4963.59 ns\nthreads: 1"
+          },
+          {
+            "name": "replace/last",
+            "value": 4475.032,
+            "unit": "ns/iter",
+            "extra": "iterations: 25152\ncpu: 4143.408 ns\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:0",
+            "value": 0.086,
+            "unit": "ms/iter",
+            "extra": "iterations: 1701\ncpu: 0.067 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:64",
+            "value": 2.577,
+            "unit": "ms/iter",
+            "extra": "iterations: 52\ncpu: 2.375 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:256",
+            "value": 13.597,
+            "unit": "ms/iter",
+            "extra": "iterations: 10\ncpu: 13.163 ms\nthreads: 1"
+          },
+          {
+            "name": "open_all/libs:1024",
+            "value": 156.68,
+            "unit": "ms/iter",
+            "extra": "iterations: 1\ncpu: 156.234 ms\nthreads: 1"
           }
         ]
       }
