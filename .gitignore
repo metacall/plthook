@@ -2,3 +2,18 @@
 /test/android/libs/
 /test/android/obj/
 .vscode
+# test build outputs (see the clean target of test/Makefile)
+/test/*.so
+/test/*.dylib
+/test/*.dll
+/test/*.a
+/test/*.exe
+/test/*.binds
+/test/testprog
+/test/testprog_*
+/test/testarm64e
+/test/arm64e_probe
+/test/arm64e_probe.c
+/test/benchmark
+/test/benchmark.json
+/test/benchmark.md
